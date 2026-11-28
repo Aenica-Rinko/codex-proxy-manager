@@ -11,7 +11,9 @@ replaceable backend.
 - `DashboardForm`: connection state, traffic, latency, and node switching UI.
 - Dashboard polling runs on one background worker at a time, with copied controller credentials and revision checks before UI updates; stopped/switched sessions discard stale results. Health-check results also require the original session/node. "Entry available" is not an end-to-end login claim.
 - `LocalControllerTransport`: shared loopback-only GET/PUT/DELETE transport; no inherited proxy or redirects, response cap, connection/read timeout and total wall-clock abort deadline.
-- `UiButton` / `UiComboBox`: native keyboard/accessibility semantics with shared dark rendering.
+- `UiTheme` / `UiCardPanel` / `UiButton` / `UiComboBox`: unified semantic dark/light design token palette (`ThemePalette`), Bento-style rounded containers, and native keyboard/accessibility controls shared across the dashboard and all modal dialogs.
+- `SessionCoordinator` / `TrafficMeter`: explicit session lifecycle phase (`Idle`/`Starting`/`Active`/`Stopping`/`Exiting`), single-flight operation gating, revision invalidation, periodic tick counters, and cumulative-to-rate traffic sampling extracted from `ManagerContext`.
+- `ApplicationProcesses` / `ApplicationProcessesForm`: read-only exact-path process scanning and user-confirmed snapshot termination with PID + start-time + full-path re-verification and self/core protection.
 - `PrivacyCenterForm`: live configuration/request state, screenshot masking, bounded log actions, explicit local browser behavior test.
 - `PrivacyLog`: fixed event output only, size/age rotation, exact non-recursive log cleanup.
 - `BrowserPrivacyProbe`: Chrome/Edge-only temporary profiles, loopback HTTP/STUN fixtures, bounded local CDP requests; never attach to the user's current browser or claim global leak protection.

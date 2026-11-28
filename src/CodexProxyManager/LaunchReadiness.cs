@@ -38,7 +38,16 @@ namespace CodexProxyManager
             {
                 string executable = resolve == null ? ApplicationConfiguration.ResolveExecutable(app) : resolve(app);
                 bool running = ApplicationConfiguration.IsRunning(app);
-                return FromProcess(running, running && RunningApplication.CanResume(executable, port, app));
+                var result = FromProcess(running, running && RunningApplication.CanResume(executable, port, app));
+                if (result.Kind == LaunchReadinessKind.NeedsRestart)
+                {
+                    var scan = ApplicationProcesses.Scan(executable);
+                    bool window = scan.Processes.Exists(delegate(ApplicationProcess p) { return p.HasWindow; });
+                    return new LaunchReadiness(result.Kind, result.ActionText,
+                        (scan.Processes.Count == 0 ? "应用：存在同名候选但无法核实状态。" : window ? "应用：检测到运行进程和主窗口。" : "应用：检测到后台进程，未发现主窗口。") +
+                        "无法确认匹配参数。请保存工作并退出应用，或点击“检测 / 结束应用进程”核查；不会自动结束。");
+                }
+                return result;
             }
             catch
             {

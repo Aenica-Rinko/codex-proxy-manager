@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Rinko
+// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -44,9 +46,9 @@ namespace CodexProxyManager
         private readonly CheckBox autoFastestBox;
         private readonly CheckBox autoFailoverBox;
         private readonly TextBox profileNameBox;
-        private readonly ComboBox sourceTypeBox;
+        private readonly UiComboBox sourceTypeBox;
         private readonly Panel localPanel;
-        private readonly ComboBox localTypeBox;
+        private readonly UiComboBox localTypeBox;
         private readonly TextBox localHostBox;
         private readonly NumericUpDown localPortBox;
         private readonly TextBox localUserBox;
@@ -64,6 +66,7 @@ namespace CodexProxyManager
         private readonly TextBox externalSecretBox;
         private readonly TextBox externalGroupBox;
         private readonly Label statusLabel;
+        private readonly ThemePalette palette = UiTheme.Current;
         private bool changed;
         private bool controllerTestRunning;
         private bool localTestRunning;
@@ -78,191 +81,333 @@ namespace CodexProxyManager
             Text = firstRun ? "Codex Proxy Manager · 首次配置" : "Codex Proxy Manager · 代理档案";
             Icon = SystemIcons.Shield;
             StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
-            ClientSize = new Size(920, 620);
-            BackColor = Color.FromArgb(13, 17, 23);
-            ForeColor = Color.FromArgb(230, 237, 243);
-            Font = new Font("Segoe UI", 10F);
+            ClientSize = new Size(960, 660);
+            MinimumSize = new Size(880, 620);
+            UiTheme.StyleForm(this, palette.IsLight);
+            DoubleBuffered = true;
             FormClosing += ProfileManagerClosing;
 
-            AddLabel(firstRun ? "创建第一个代理档案" : "管理代理档案", 24, 20, 860, 38, 21F, Color.White, true);
-            AddLabel("不同来源统一生成只代理 Codex 的配置；真实节点和订阅不会写入项目仓库。",
-                27, 60, 850, 28, 9.5F, Color.FromArgb(139, 148, 158), false);
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(24, 20, 24, 16),
+                ColumnCount = 1,
+                RowCount = 3
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            Controls.Add(root);
 
-            Panel left = MakePanel(24, 100, 290, 474);
-            AddChildLabel(left, "已有档案", 16, 14, 240, 28, 12F, Color.White, true);
+            var header = new Panel { Dock = DockStyle.Fill };
+            header.Controls.Add(new Label
+            {
+                Text = firstRun ? "创建第一个代理档案" : "管理代理档案",
+                AutoSize = true,
+                Font = UiTheme.HeadingFont(19F),
+                ForeColor = palette.TextPrimary
+            });
+            header.Controls.Add(new Label
+            {
+                Text = "不同来源统一生成只代理目标应用的配置；真实节点、订阅和凭据不会写入项目仓库。",
+                AutoSize = true,
+                Location = new Point(2, 40),
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
+                ForeColor = palette.TextSecondary
+            });
+            root.Controls.Add(header, 0, 0);
+
+            var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 6, 0, 8) };
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 310));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.Controls.Add(body, 0, 1);
+
+            // Left Bento card: Saved profiles + automation switches
+            var leftCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(16, 14, 16, 14), Margin = new Padding(0, 0, 12, 0) };
+            leftCard.ApplyTheme(palette);
+            var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            left.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+
+            left.Controls.Add(new Label
+            {
+                Text = "已有档案",
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont(11F),
+                ForeColor = palette.TextPrimary
+            }, 0, 0);
+
             profileList = new ListBox
             {
-                Left = 16,
-                Top = 49,
-                Width = 258,
-                Height = 245,
-                BackColor = Color.FromArgb(13, 17, 23),
-                ForeColor = ForeColor,
+                Dock = DockStyle.Fill,
+                BackColor = palette.SurfaceInput,
+                ForeColor = palette.TextPrimary,
                 BorderStyle = BorderStyle.FixedSingle,
-                IntegralHeight = false
+                IntegralHeight = false,
+                ItemHeight = 26,
+                Margin = new Padding(0, 6, 0, 8)
             };
             profileList.SelectedIndexChanged += ProfileSelectionChanged;
-            left.Controls.Add(profileList);
+            left.Controls.Add(profileList, 0, 1);
 
-            Button activateButton = MakeChildButton(left, "设为当前档案", 16, 307, 125, Color.FromArgb(35, 134, 54));
-            Button deleteButton = MakeChildButton(left, "移出列表", 149, 307, 125, Color.FromArgb(218, 54, 51));
+            var leftButtons = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            leftButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
+            leftButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
+            var activateButton = MakeUiButton("设为当前档案", UiButtonRole.Success);
+            activateButton.Dock = DockStyle.Fill; activateButton.Margin = new Padding(0, 2, 4, 4);
+            var deleteButton = MakeUiButton("移出列表", UiButtonRole.Danger);
+            deleteButton.Dock = DockStyle.Fill; deleteButton.Margin = new Padding(4, 2, 0, 4);
             activateButton.Click += ActivateSelectedProfile;
             deleteButton.Click += DeleteSelectedProfile;
-            AddChildLabel(left, "应用仅在手动点击启动时打开", 16, 382, 255, 24, 9F,
-                Color.FromArgb(139, 148, 158), false);
+            leftButtons.Controls.Add(activateButton, 0, 0);
+            leftButtons.Controls.Add(deleteButton, 1, 0);
+            left.Controls.Add(leftButtons, 0, 2);
+
+            selectionInfo = new Label
+            {
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont(8.8F, FontStyle.Regular),
+                ForeColor = palette.TextMuted,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            left.Controls.Add(selectionInfo, 0, 3);
+
+            left.Controls.Add(new Label
+            {
+                Text = "应用仅在手动点击启动时打开",
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont(8.8F, FontStyle.Regular),
+                ForeColor = palette.TextMuted,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 4);
+
             autoFastestBox = new CheckBox
             {
                 Text = "启动后测速并选择最快节点",
-                Left = 16,
-                Top = 410,
-                Width = 255,
+                Dock = DockStyle.Fill,
                 Checked = settings.AutoSelectFastest,
-                ForeColor = ForeColor
+                ForeColor = palette.TextPrimary
             };
-            left.Controls.Add(autoFastestBox);
             autoFailoverBox = new CheckBox
             {
                 Text = "节点连续失败时自动切换",
-                Left = 16,
-                Top = 438,
-                Width = 255,
+                Dock = DockStyle.Fill,
                 Checked = settings.AutoFailover,
-                ForeColor = ForeColor
+                ForeColor = palette.TextPrimary
             };
-            left.Controls.Add(autoFailoverBox);
-            selectionInfo = AddChildLabel(left, "", 16, 352, 255, 24, 8.5F,
-                Color.FromArgb(139, 148, 158), false);
+            left.Controls.Add(autoFastestBox, 0, 5);
+            left.Controls.Add(autoFailoverBox, 0, 6);
+            leftCard.Controls.Add(left);
+            body.Controls.Add(leftCard, 0, 0);
 
-            Panel right = MakePanel(330, 100, 566, 474);
-            AddChildLabel(right, "添加新档案", 18, 14, 300, 28, 12F, Color.White, true);
-            AddChildLabel(right, "档案名称", 18, 52, 90, 25, 9.5F, ForeColor, false);
-            profileNameBox = AddChildTextBox(right, "", 116, 49, 420, false, false);
-            AddChildLabel(right, "节点来源", 18, 94, 90, 25, 9.5F, ForeColor, false);
-            sourceTypeBox = new ComboBox
+            // Right Bento card: Add new profile
+            var rightCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 14, 20, 14), Margin = new Padding(0) };
+            rightCard.ApplyTheme(palette);
+            var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 86));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+
+            right.Controls.Add(new Label
             {
-                Left = 116,
-                Top = 91,
-                Width = 420,
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(13, 17, 23),
-                ForeColor = ForeColor
-            };
+                Text = "添加新档案",
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont(11F),
+                ForeColor = palette.TextPrimary
+            }, 0, 0);
+
+            var topFields = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0, 6, 0, 4) };
+            topFields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
+            topFields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            topFields.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            topFields.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            topFields.Controls.Add(FieldLabel("档案名称"), 0, 0);
+            profileNameBox = CreateTextBox("", false, false);
+            topFields.Controls.Add(profileNameBox, 1, 0);
+            topFields.Controls.Add(FieldLabel("节点来源"), 0, 1);
+            sourceTypeBox = new UiComboBox { Dock = DockStyle.Top, Margin = new Padding(0, 2, 0, 0) };
+            sourceTypeBox.ApplyTheme(palette);
             sourceTypeBox.Items.AddRange(new object[] { "订阅 URL", "分享链接 / Base64", "本地 HTTP / SOCKS5", "外部 Clash / Mihomo API", "本地文件导入" });
             sourceTypeBox.SelectedIndex = 0;
             sourceTypeBox.SelectedIndexChanged += delegate { UpdateSourcePanels(); };
-            right.Controls.Add(sourceTypeBox);
+            topFields.Controls.Add(sourceTypeBox, 1, 1);
+            right.Controls.Add(topFields, 0, 1);
 
-            subscriptionPanel = MakeChildPanel(right, 18, 133, 518, 242);
-            AddChildLabel(subscriptionPanel, "订阅地址", 0, 0, 100, 25, 9.5F, ForeColor, false);
-            subscriptionUrlBox = AddChildTextBox(subscriptionPanel, "", 0, 30, 518, false, false);
-            AddChildLabel(subscriptionPanel,
-                "支持 Mihomo/Clash YAML、逐行 URI 和 Base64 订阅内容。订阅每小时自动更新，节点延迟每 5 分钟检查一次。",
-                0, 72, 510, 58, 9F, Color.FromArgb(139, 148, 158), false);
-            AddChildLabel(subscriptionPanel,
-                "订阅地址通常包含访问凭据，将只保存在当前 Windows 用户目录。",
-                0, 137, 510, 30, 9F, Color.FromArgb(210, 153, 34), false);
+            var sourceHost = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4) };
+            right.Controls.Add(sourceHost, 0, 2);
 
-            linksPanel = MakeChildPanel(right, 18, 133, 518, 242);
-            AddChildLabel(linksPanel, "每行粘贴一个分享链接，也可以粘贴完整 Base64 内容：", 0, 0, 510, 25,
-                9.5F, ForeColor, false);
-            linksBox = AddChildTextBox(linksPanel, "", 0, 30, 518, true, false);
-            linksBox.Height = 160;
+            // Source 0: Subscription
+            var subGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            subGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            subGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            subGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            subGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            subGrid.Controls.Add(FieldLabel("订阅地址"), 0, 0);
+            subscriptionUrlBox = CreateTextBox("", false, false);
+            subGrid.Controls.Add(subscriptionUrlBox, 0, 1);
+            subGrid.Controls.Add(HintLabel("支持 Mihomo/Clash YAML、逐行 URI 和 Base64 订阅内容。订阅每小时自动更新，节点延迟每 5 分钟检查一次。", palette.TextSecondary), 0, 2);
+            subGrid.Controls.Add(HintLabel("订阅地址通常包含访问凭据，将只保存在当前 Windows 用户目录。", palette.Warning), 0, 3);
+            subscriptionPanel = subGrid;
+            sourceHost.Controls.Add(subscriptionPanel);
+
+            // Source 1: Share links
+            var linksGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            linksGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            linksGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            linksGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            linksGrid.Controls.Add(FieldLabel("每行粘贴一个分享链接，也可以粘贴完整 Base64 内容："), 0, 0);
+            linksBox = CreateTextBox("", true, false);
+            linksBox.Dock = DockStyle.Fill;
             linksBox.ScrollBars = ScrollBars.Vertical;
-            AddChildLabel(linksPanel, "由 Mihomo 解析实际协议，当前核心可识别常见 VLESS、VMess、SS、Trojan、Hysteria2、TUIC 等 URI。",
-                0, 196, 510, 42, 8.8F, Color.FromArgb(139, 148, 158), false);
+            linksGrid.Controls.Add(linksBox, 0, 1);
+            linksGrid.Controls.Add(HintLabel("由 Mihomo 解析实际协议，当前核心可识别常见 VLESS、VMess、SS、Trojan、Hysteria2、TUIC 等 URI。", palette.TextSecondary), 0, 2);
+            linksPanel = linksGrid;
+            sourceHost.Controls.Add(linksPanel);
 
-            localPanel = MakeChildPanel(right, 18, 133, 518, 242);
-            AddChildLabel(localPanel, "类型", 0, 0, 70, 25, 9.5F, ForeColor, false);
-            localTypeBox = new ComboBox
-            {
-                Left = 96,
-                Top = 0,
-                Width = 150,
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(13, 17, 23),
-                ForeColor = ForeColor
-            };
+            // Source 2: Local HTTP/SOCKS5
+            var localGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 5 };
+            localGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
+            localGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            localGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+            localGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            for (int i = 0; i < 4; i++) localGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            localGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            localGrid.Controls.Add(FieldLabel("类型"), 0, 0);
+            localTypeBox = new UiComboBox { Dock = DockStyle.Top, Margin = new Padding(0, 4, 0, 0) };
+            localTypeBox.ApplyTheme(palette);
             localTypeBox.Items.AddRange(new object[] { "SOCKS5", "HTTP" });
             localTypeBox.SelectedIndex = 0;
-            localPanel.Controls.Add(localTypeBox);
-            AddChildLabel(localPanel, "地址", 0, 45, 70, 25, 9.5F, ForeColor, false);
-            localHostBox = AddChildTextBox(localPanel, "127.0.0.1", 96, 42, 250, false, false);
-            AddChildLabel(localPanel, "端口", 358, 45, 52, 25, 9.5F, ForeColor, false);
-            localPortBox = new NumericUpDown
-            {
-                Left = 414,
-                Top = 42,
-                Width = 104,
-                Minimum = 1,
-                Maximum = 65535,
-                Value = 10808,
-                BackColor = Color.FromArgb(13, 17, 23),
-                ForeColor = ForeColor
-            };
-            localPanel.Controls.Add(localPortBox);
-            AddChildLabel(localPanel, "用户名", 0, 90, 70, 25, 9.5F, ForeColor, false);
-            localUserBox = AddChildTextBox(localPanel, "", 96, 87, 422, false, false);
-            AddChildLabel(localPanel, "密码", 0, 135, 70, 25, 9.5F, ForeColor, false);
-            localPasswordBox = AddChildTextBox(localPanel, "", 96, 132, 422, false, true);
-            Button testLocalButton = MakeChildButton(localPanel, "测试本地端口", 96, 180, 150, Color.FromArgb(31, 111, 235));
+            localGrid.Controls.Add(localTypeBox, 1, 0);
+            localGrid.Controls.Add(FieldLabel("地址"), 0, 1);
+            localHostBox = CreateTextBox("127.0.0.1", false, false);
+            localGrid.Controls.Add(localHostBox, 1, 1);
+            localGrid.Controls.Add(FieldLabel("端口"), 2, 1);
+            localPortBox = CreateNumeric(10808);
+            localGrid.Controls.Add(localPortBox, 3, 1);
+            localGrid.Controls.Add(FieldLabel("用户名"), 0, 2);
+            localUserBox = CreateTextBox("", false, false);
+            localGrid.Controls.Add(localUserBox, 1, 2);
+            localGrid.SetColumnSpan(localUserBox, 3);
+            localGrid.Controls.Add(FieldLabel("密码"), 0, 3);
+            localPasswordBox = CreateTextBox("", false, true);
+            localGrid.Controls.Add(localPasswordBox, 1, 3);
+            localGrid.SetColumnSpan(localPasswordBox, 3);
+            var testLocalButton = MakeUiButton("测试本地端口", UiButtonRole.Primary);
+            testLocalButton.Width = 148; testLocalButton.Height = 34; testLocalButton.Margin = new Padding(0, 8, 0, 0);
             testLocalButton.Click += TestLocalPort;
+            localGrid.Controls.Add(testLocalButton, 1, 4);
+            localPanel = localGrid;
+            sourceHost.Controls.Add(localPanel);
 
-            externalPanel = MakeChildPanel(right, 18, 133, 518, 242);
-            AddChildLabel(externalPanel, "流量地址", 0, 0, 84, 25, 9.2F, ForeColor, false);
-            externalHostBox = AddChildTextBox(externalPanel, "127.0.0.1", 92, 0, 196, false, false);
-            AddChildLabel(externalPanel, "端口", 302, 0, 48, 25, 9.2F, ForeColor, false);
-            externalPortBox = new NumericUpDown
-            {
-                Left = 354,
-                Top = 0,
-                Width = 112,
-                Minimum = 1,
-                Maximum = 65535,
-                Value = 7890,
-                BackColor = Color.FromArgb(13, 17, 23),
-                ForeColor = ForeColor
-            };
-            externalPanel.Controls.Add(externalPortBox);
-            AddChildLabel(externalPanel, "控制接口", 0, 41, 84, 25, 9.2F, ForeColor, false);
-            externalControllerBox = AddChildTextBox(externalPanel, "http://127.0.0.1:9090", 92, 39, 374, false, false);
-            AddChildLabel(externalPanel, "控制密钥", 0, 82, 84, 25, 9.2F, ForeColor, false);
-            externalSecretBox = AddChildTextBox(externalPanel, "", 92, 80, 374, false, true);
-            AddChildLabel(externalPanel, "策略组", 0, 123, 84, 25, 9.2F, ForeColor, false);
-            externalGroupBox = AddChildTextBox(externalPanel, "", 92, 121, 374, false, false);
-            AddChildLabel(externalPanel, "留空会自动选择节点最多的策略组；控制接口仅允许本机地址。", 92, 151, 410, 36,
-                8.5F, Color.FromArgb(210, 153, 34), false);
-            Button testExternalButton = MakeChildButton(externalPanel, "测试控制接口", 92, 194, 150, Color.FromArgb(31, 111, 235));
+            // Source 3: External Mihomo API
+            var extGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 6 };
+            extGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
+            extGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            extGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52));
+            extGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 110));
+            for (int i = 0; i < 4; i++) extGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            extGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            extGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            extGrid.Controls.Add(FieldLabel("流量地址"), 0, 0);
+            externalHostBox = CreateTextBox("127.0.0.1", false, false);
+            extGrid.Controls.Add(externalHostBox, 1, 0);
+            extGrid.Controls.Add(FieldLabel("端口"), 2, 0);
+            externalPortBox = CreateNumeric(7890);
+            extGrid.Controls.Add(externalPortBox, 3, 0);
+            extGrid.Controls.Add(FieldLabel("控制接口"), 0, 1);
+            externalControllerBox = CreateTextBox("http://127.0.0.1:9090", false, false);
+            extGrid.Controls.Add(externalControllerBox, 1, 1);
+            extGrid.SetColumnSpan(externalControllerBox, 3);
+            extGrid.Controls.Add(FieldLabel("控制密钥"), 0, 2);
+            externalSecretBox = CreateTextBox("", false, true);
+            extGrid.Controls.Add(externalSecretBox, 1, 2);
+            extGrid.SetColumnSpan(externalSecretBox, 3);
+            extGrid.Controls.Add(FieldLabel("策略组"), 0, 3);
+            externalGroupBox = CreateTextBox("", false, false);
+            extGrid.Controls.Add(externalGroupBox, 1, 3);
+            extGrid.SetColumnSpan(externalGroupBox, 3);
+            var extHint = HintLabel("留空会自动选择节点最多的策略组；控制接口仅允许本机地址。", palette.Warning);
+            extGrid.Controls.Add(extHint, 1, 4);
+            extGrid.SetColumnSpan(extHint, 3);
+            var testExternalButton = MakeUiButton("测试控制接口", UiButtonRole.Primary);
+            testExternalButton.Width = 148; testExternalButton.Height = 34; testExternalButton.Margin = new Padding(0, 4, 0, 0);
             testExternalButton.Click += TestExternalController;
+            extGrid.Controls.Add(testExternalButton, 1, 5);
+            externalPanel = extGrid;
+            sourceHost.Controls.Add(externalPanel);
 
-            filePanel = MakeChildPanel(right, 18, 133, 518, 242);
-            AddChildLabel(filePanel, "选择本机代理文件", 0, 0, 510, 25, 9.5F, ForeColor, false);
-            filePathBox = AddChildTextBox(filePanel, "", 0, 31, 390, false, false);
+            // Source 4: Local File Import
+            var fileGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 5 };
+            fileGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            fileGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+            fileGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            fileGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            fileGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            fileGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            fileGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            fileGrid.Controls.Add(FieldLabel("选择本机代理文件"), 0, 0);
+            filePathBox = CreateTextBox("", false, false);
             filePathBox.ReadOnly = true;
-            Button browseFileButton = MakeChildButton(filePanel, "选择文件", 402, 29, 116, Color.FromArgb(31, 111, 235));
+            fileGrid.Controls.Add(filePathBox, 0, 1);
+            var browseFileButton = MakeUiButton("选择文件", UiButtonRole.Primary);
+            browseFileButton.Dock = DockStyle.Top; browseFileButton.Height = 32; browseFileButton.Margin = new Padding(8, 3, 0, 0);
             browseFileButton.Click += delegate
             {
-                using (var dialog = new OpenFileDialog { Title = "导入本地代理文件", CheckFileExists = true,
-                    Multiselect = false, Filter = "代理文本 (*.yaml;*.yml;*.txt)|*.yaml;*.yml;*.txt" })
+                using (var dialog = new OpenFileDialog
+                {
+                    Title = "导入本地代理文件",
+                    CheckFileExists = true,
+                    Multiselect = false,
+                    Filter = "代理文本 (*.yaml;*.yml;*.txt)|*.yaml;*.yml;*.txt"
+                })
                     if (dialog.ShowDialog(this) == DialogResult.OK)
                     {
                         filePathBox.Text = dialog.FileName;
                         if (String.IsNullOrWhiteSpace(profileNameBox.Text)) profileNameBox.Text = Path.GetFileNameWithoutExtension(dialog.FileName);
                     }
             };
-            AddChildLabel(filePanel, "支持含内联 proxies 的 Clash/Mihomo YAML、逐行分享链接或 Base64 文本，最大 10 MiB。", 0, 80, 510, 50, 9F, Color.FromArgb(139, 148, 158), false);
-            AddChildLabel(filePanel, "保留节点、策略组和组间引用，生成专用分流；不采用源文件的 TUN、DNS、端口和全局规则。原文件不修改，不自动同步。", 0, 135, 510, 54, 9F, Color.FromArgb(210, 153, 34), false);
-            AddChildLabel(filePanel, "仅导入可信文件；不支持仅有远程 provider 引用的档案或 v2rayN/Xray JSON。校验不启动目标应用、不测速。", 0, 194, 510, 46, 8.8F, Color.FromArgb(139, 148, 158), false);
+            fileGrid.Controls.Add(browseFileButton, 1, 1);
+            var f1 = HintLabel("支持含内联 proxies 的 Clash/Mihomo YAML、逐行分享链接或 Base64 文本，最大 10 MiB。", palette.TextSecondary);
+            fileGrid.Controls.Add(f1, 0, 2); fileGrid.SetColumnSpan(f1, 2);
+            var f2 = HintLabel("保留节点、策略组和组间引用，生成专用分流；不采用源文件的 TUN、DNS、端口和全局规则。原文件不修改，不自动同步。", palette.Warning);
+            fileGrid.Controls.Add(f2, 0, 3); fileGrid.SetColumnSpan(f2, 2);
+            var f3 = HintLabel("仅导入可信文件；不支持仅有远程 provider 引用的档案或 v2rayN/Xray JSON。校验不启动目标应用、不测速。", palette.TextMuted);
+            fileGrid.Controls.Add(f3, 0, 4); fileGrid.SetColumnSpan(f3, 2);
+            filePanel = fileGrid;
+            sourceHost.Controls.Add(filePanel);
 
-            Button addButton = MakeChildButton(right, "添加并设为当前", 18, 391, 170, Color.FromArgb(35, 134, 54));
+            var rightFooter = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, 6, 0, 0) };
+            rightFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 184));
+            rightFooter.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var addButton = MakeUiButton("添加并设为当前", UiButtonRole.Primary);
+            addButton.Dock = DockStyle.Top; addButton.Height = 38; addButton.Margin = new Padding(0, 4, 12, 0);
             sourceTypeBox.SelectedIndexChanged += delegate { addButton.Text = sourceTypeBox.SelectedIndex == 4 ? "校验并预览导入" : "添加并设为当前"; };
             addButton.Click += AddProfile;
-            statusLabel = AddChildLabel(right, "", 205, 397, 330, 55, 8.8F,
-                Color.FromArgb(139, 148, 158), false);
+            statusLabel = new Label
+            {
+                Dock = DockStyle.Fill,
+                ForeColor = palette.TextMuted,
+                Font = UiTheme.BodyFont(8.8F, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            rightFooter.Controls.Add(addButton, 0, 0);
+            rightFooter.Controls.Add(statusLabel, 1, 0);
+            right.Controls.Add(rightFooter, 0, 3);
 
-            Button closeButton = MakeButton("完成", 770, 584, 126, Color.FromArgb(48, 54, 61));
+            rightCard.Controls.Add(right);
+            body.Controls.Add(rightCard, 1, 0);
+
+            var bottomBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 6, 0, 0) };
+            var closeButton = MakeUiButton("完成", UiButtonRole.Secondary);
+            closeButton.Width = 120; closeButton.Height = 36;
             closeButton.Click += delegate
             {
                 if (settings.Profiles == null || settings.Profiles.Count == 0)
@@ -279,9 +424,57 @@ namespace CodexProxyManager
                 }
                 catch { SetStatus("设置保存失败，请检查目录权限或设置文件；窗口保留供重试。", false); }
             };
+            bottomBar.Controls.Add(closeButton);
+            root.Controls.Add(bottomBar, 0, 2);
 
             RefreshProfileList();
             UpdateSourcePanels();
+        }
+
+        private Label FieldLabel(string text)
+        {
+            return new Label { Text = text, Dock = DockStyle.Fill, ForeColor = palette.TextSecondary, TextAlign = ContentAlignment.MiddleLeft };
+        }
+
+        private Label HintLabel(string text, Color color)
+        {
+            return new Label { Text = text, Dock = DockStyle.Fill, ForeColor = color, Font = UiTheme.BodyFont(8.8F, FontStyle.Regular) };
+        }
+
+        private TextBox CreateTextBox(string text, bool multiline, bool password)
+        {
+            return new TextBox
+            {
+                Text = text,
+                Dock = DockStyle.Top,
+                Margin = new Padding(0, 5, 0, 0),
+                Multiline = multiline,
+                BackColor = palette.SurfaceInput,
+                ForeColor = palette.TextPrimary,
+                BorderStyle = BorderStyle.FixedSingle,
+                UseSystemPasswordChar = password
+            };
+        }
+
+        private NumericUpDown CreateNumeric(int value)
+        {
+            return new NumericUpDown
+            {
+                Dock = DockStyle.Top,
+                Margin = new Padding(0, 5, 0, 0),
+                Minimum = 1,
+                Maximum = 65535,
+                Value = value,
+                BackColor = palette.SurfaceInput,
+                ForeColor = palette.TextPrimary
+            };
+        }
+
+        private UiButton MakeUiButton(string text, UiButtonRole role)
+        {
+            var button = new UiButton { Text = text, Height = 36, Role = role };
+            button.ApplyTheme(palette);
+            return button;
         }
 
         internal static bool ShowManager(string projectRoot, string userRoot, bool firstRun)
@@ -337,9 +530,8 @@ namespace CodexProxyManager
         private void UpdateSelectionInfo()
         {
             ProfileListItem item = profileList.SelectedItem as ProfileListItem;
-            selectionInfo.Text = item == null ? "" : (item.Active ? "当前启动档案" : "可设为当前档案");
-            selectionInfo.ForeColor = item != null && item.Active
-                ? Color.FromArgb(63, 185, 80) : Color.FromArgb(139, 148, 158);
+            selectionInfo.Text = item == null ? "" : (item.Active ? "● 当前启动档案" : "可设为当前档案");
+            selectionInfo.ForeColor = item != null && item.Active ? palette.Success : palette.TextMuted;
         }
 
         private void ActivateSelectedProfile(object sender, EventArgs e)
@@ -665,108 +857,7 @@ namespace CodexProxyManager
         private void SetStatus(string message, bool success)
         {
             statusLabel.Text = message;
-            statusLabel.ForeColor = success ? Color.FromArgb(63, 185, 80) : Color.FromArgb(248, 81, 73);
-        }
-
-        private Panel MakePanel(int left, int top, int width, int height)
-        {
-            Panel panel = new Panel
-            {
-                Left = left,
-                Top = top,
-                Width = width,
-                Height = height,
-                BackColor = Color.FromArgb(22, 27, 34)
-            };
-            Controls.Add(panel);
-            return panel;
-        }
-
-        private static Panel MakeChildPanel(Control parent, int left, int top, int width, int height)
-        {
-            Panel panel = new Panel { Left = left, Top = top, Width = width, Height = height, BackColor = parent.BackColor };
-            parent.Controls.Add(panel);
-            return panel;
-        }
-
-        private Label AddLabel(string text, int left, int top, int width, int height, float size, Color color, bool bold)
-        {
-            Label label = NewLabel(text, left, top, width, height, size, color, bold);
-            Controls.Add(label);
-            return label;
-        }
-
-        private static Label AddChildLabel(Control parent, string text, int left, int top, int width, int height,
-            float size, Color color, bool bold)
-        {
-            Label label = NewLabel(text, left, top, width, height, size, color, bold);
-            parent.Controls.Add(label);
-            return label;
-        }
-
-        private static Label NewLabel(string text, int left, int top, int width, int height, float size, Color color, bool bold)
-        {
-            return new Label
-            {
-                Text = text,
-                Left = left,
-                Top = top,
-                Width = width,
-                Height = height,
-                Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular),
-                ForeColor = color
-            };
-        }
-
-        private static TextBox AddChildTextBox(Control parent, string text, int left, int top, int width,
-            bool multiline, bool password)
-        {
-            TextBox box = new TextBox
-            {
-                Text = text,
-                Left = left,
-                Top = top,
-                Width = width,
-                Height = multiline ? 120 : 27,
-                Multiline = multiline,
-                BackColor = Color.FromArgb(13, 17, 23),
-                ForeColor = Color.FromArgb(230, 237, 243),
-                BorderStyle = BorderStyle.FixedSingle,
-                UseSystemPasswordChar = password
-            };
-            parent.Controls.Add(box);
-            return box;
-        }
-
-        private Button MakeButton(string text, int left, int top, int width, Color color)
-        {
-            Button button = NewButton(text, left, top, width, color);
-            Controls.Add(button);
-            return button;
-        }
-
-        private static Button MakeChildButton(Control parent, string text, int left, int top, int width, Color color)
-        {
-            Button button = NewButton(text, left, top, width, color);
-            parent.Controls.Add(button);
-            return button;
-        }
-
-        private static Button NewButton(string text, int left, int top, int width, Color color)
-        {
-            Button button = new Button
-            {
-                Text = text,
-                Left = left,
-                Top = top,
-                Width = width,
-                Height = 36,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = color,
-                ForeColor = Color.White
-            };
-            button.FlatAppearance.BorderSize = 0;
-            return button;
+            statusLabel.ForeColor = success ? palette.Success : palette.Danger;
         }
     }
 

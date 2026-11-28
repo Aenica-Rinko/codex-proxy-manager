@@ -1,6 +1,9 @@
+// Copyright (c) 2026 Rinko
+// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -17,6 +20,7 @@ namespace CodexProxyManager
         internal event EventHandler RefreshProvidersRequested;
         internal event EventHandler ProfilesRequested;
         internal event EventHandler ApplicationsRequested;
+        internal event EventHandler ProcessesRequested;
         internal event EventHandler DiagnosticsRequested;
         internal event EventHandler GroupsRequested;
         internal event EventHandler PrivacyRequested;
@@ -34,28 +38,29 @@ namespace CodexProxyManager
         private readonly Label footerValue;
         private readonly ListView nodeList;
         private readonly TextBox nodeSearch;
-        private readonly ComboBox nodeSort;
+        private readonly UiComboBox nodeSort;
         private readonly CheckBox favoritesOnly;
-        private readonly Button favoriteButton;
+        private readonly UiButton favoriteButton;
         private readonly Label nodeCount;
         private List<NodeInfo> catalog = new List<NodeInfo>();
         private HashSet<string> favorites = new HashSet<string>(StringComparer.Ordinal);
         private NodePreferences nodePreferences;
         private string catalogCurrent;
-        private readonly Button startButton;
-        private readonly Button stopButton;
-        private readonly Button switchButton;
-        private readonly Button testButton;
-        private readonly Button fastestButton;
-        private readonly Button refreshButton;
-        private readonly Button profilesButton;
-        private readonly Button applicationsButton;
-        private readonly Button diagnosticsButton;
+        private readonly UiButton startButton;
+        private readonly UiButton stopButton;
+        private readonly UiButton switchButton;
+        private readonly UiButton testButton;
+        private readonly UiButton fastestButton;
+        private readonly UiButton refreshButton;
+        private readonly UiButton profilesButton;
+        private readonly UiButton applicationsButton;
+        private readonly UiButton diagnosticsButton;
         private readonly Label applicationValue;
         private readonly Label readinessValue;
+        private readonly UiCardPanel readinessCard;
         private LaunchReadiness readiness = LaunchReadiness.Checking();
         private readonly CheckBox screenshotBox;
-        private readonly Button guideButton;
+        private readonly UiButton guideButton;
         private bool screenshotPrivacy;
         private string applicationName = "Codex";
         internal bool ScreenshotPrivacy { get { return screenshotPrivacy; } }
@@ -63,11 +68,21 @@ namespace CodexProxyManager
         private string activeProfileName = "默认档案";
         private bool busy;
         private bool active;
+        private string currentStatusText = "已停止";
         private readonly TableLayoutPanel mainLayout;
         private readonly Control overviewSummary, nodesPanel, statsPanel;
+        private readonly UiRailPanel railPanel;
+        private readonly BrandEmblem brandEmblem;
+        private readonly Label brandTitle, versionBadge;
         private readonly Label pageTitle, profileSummary, nodePageHint;
-        private readonly Button overviewNav, nodesNav, groupsButton;
-        private readonly Button themeButton, historyButton;
+        private readonly UiButton overviewNav, nodesNav, groupsButton;
+        private readonly UiButton themeButton, historyButton, processesButton;
+        private readonly UiCardPanel totalsCard;
+        private readonly Panel searchShell;
+        private readonly List<Label> primaryLabels = new List<Label>();
+        private readonly List<Label> secondaryLabels = new List<Label>();
+        private readonly List<Label> mutedLabels = new List<Label>();
+        private readonly List<UiCardPanel> cards = new List<UiCardPanel>();
         private readonly PanelTheme theme = new PanelTheme();
         private readonly SessionHistory history = new SessionHistory();
         private ThemePreference themePreference;
@@ -75,252 +90,483 @@ namespace CodexProxyManager
 
         internal DashboardForm()
         {
+            ThemePalette palette = theme.Palette;
+            UiTheme.IsLight = theme.Light;
             Text = AppInfo.Title;
             Icon = SystemIcons.Shield;
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(1020, 720);
-            ClientSize = new Size(1100, 780);
+            ClientSize = new Size(1120, 790);
             MaximizeBox = true;
-            BackColor = Color.FromArgb(13, 17, 23);
-            ForeColor = Color.FromArgb(230, 237, 243);
-            Font = new Font("Microsoft YaHei UI", 10.5F);
+            BackColor = palette.Canvas;
+            ForeColor = palette.TextPrimary;
+            Font = UiTheme.BodyFont(10F, FontStyle.Regular);
             AutoScaleMode = AutoScaleMode.Font;
             DoubleBuffered = true;
             KeyPreview = true;
 
             var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-            shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
+            shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 206));
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Controls.Add(shell);
-            var rail = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Color.FromArgb(22, 27, 34),
-                Padding = new Padding(16, 24, 16, 14), ColumnCount = 1, RowCount = 11 };
-            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 104));
-            for (int i = 1; i <= 7; i++) rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            rail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            rail.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            shell.Controls.Add(rail, 0, 0);
-            var brand = new Panel { Dock = DockStyle.Fill };
-            brand.Controls.Add(new Label { Text = "Codex Proxy\nManager", Dock = DockStyle.Top, Height = 60,
-                Font = new Font("Segoe UI", 14F, FontStyle.Bold), ForeColor = ForeColor });
-            brand.Controls.Add(new Label { Text = AppInfo.DisplayVersion, AutoSize = true,
-                Font = new Font(Font.FontFamily, 9F), Location = new Point(0, 70), ForeColor = Color.FromArgb(139, 148, 158) });
-            rail.Controls.Add(brand, 0, 0);
-            var overview = NavButton("连接概览");
-            overviewNav = overview;
-            overview.BackColor = Color.FromArgb(26, 55, 82);
-            rail.Controls.Add(overview, 0, 1);
-            var privacy = NavButton("隐私保护");
+
+            railPanel = new UiRailPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(14, 20, 15, 14),
+                ColumnCount = 1,
+                RowCount = 13,
+                Margin = new Padding(0)
+            };
+            railPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 74));  // 0: brand
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));  // 1: workspace section
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));  // 2: overview
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));  // 3: nodes
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));  // 4: config section
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));  // 5: privacy
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));  // 6: applications
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));  // 7: profiles
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));  // 8: diagnostics
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));  // 9: spacer
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));  // 10: theme
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));  // 11: guide
+            railPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));  // 12: exit
+            shell.Controls.Add(railPanel, 0, 0);
+
+            var brand = new Panel { Dock = DockStyle.Fill, Margin = new Padding(2, 0, 2, 8) };
+            brandEmblem = new BrandEmblem { Location = new Point(2, 10), Size = new Size(34, 34) };
+            brandTitle = new Label
+            {
+                Text = "Codex Proxy",
+                AutoSize = true,
+                Location = new Point(44, 7),
+                Font = new Font("Segoe UI", 12.5F, FontStyle.Bold),
+                ForeColor = palette.TextPrimary
+            };
+            versionBadge = new Label
+            {
+                Text = AppInfo.DisplayVersion,
+                AutoSize = true,
+                Location = new Point(45, 31),
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Regular),
+                ForeColor = palette.TextMuted
+            };
+            primaryLabels.Add(brandTitle);
+            mutedLabels.Add(versionBadge);
+            brand.Controls.Add(brandEmblem);
+            brand.Controls.Add(brandTitle);
+            brand.Controls.Add(versionBadge);
+            railPanel.Controls.Add(brand, 0, 0);
+
+            railPanel.Controls.Add(SectionCaption("工作区"), 0, 1);
+            overviewNav = NavButton("连接概览");
+            overviewNav.ActiveNav = true;
             nodesNav = NavButton("节点与策略");
-            rail.Controls.Add(nodesNav, 0, 2);
-            rail.Controls.Add(privacy, 0, 3);
-            nodesNav.Click += delegate { ShowNodesPage(true); };
+            railPanel.Controls.Add(overviewNav, 0, 2);
+            railPanel.Controls.Add(nodesNav, 0, 3);
+
+            var configSection = SectionCaption("管理与诊断");
+            configSection.Padding = new Padding(8, 10, 0, 0);
+            railPanel.Controls.Add(configSection, 0, 4);
+            var privacy = NavButton("隐私保护");
             applicationsButton = NavButton("管理应用");
             profilesButton = NavButton("代理档案");
             diagnosticsButton = NavButton("连接诊断");
-            rail.Controls.Add(applicationsButton, 0, 4);
-            rail.Controls.Add(profilesButton, 0, 5);
-            rail.Controls.Add(diagnosticsButton, 0, 6);
+            railPanel.Controls.Add(privacy, 0, 5);
+            railPanel.Controls.Add(applicationsButton, 0, 6);
+            railPanel.Controls.Add(profilesButton, 0, 7);
+            railPanel.Controls.Add(diagnosticsButton, 0, 8);
+
             themeButton = NavButton("切换浅色主题");
-            rail.Controls.Add(themeButton, 0, 7);
-            themeButton.Click += delegate { SetLightTheme(!theme.Light); };
-            groupsButton = MakeButton("策略组与引用", Color.FromArgb(48, 54, 61));
-            groupsButton.Click += delegate { if (GroupsRequested != null) GroupsRequested(this, EventArgs.Empty); };
-            var guide = NavButton("帮助与版本");
-            guideButton = guide;
+            guideButton = NavButton("帮助与版本");
             var exit = NavButton("退出管理器");
-            rail.Controls.Add(guide, 0, 9);
-            rail.Controls.Add(exit, 0, 10);
-            overview.Click += delegate { ShowNodesPage(false); };
+            railPanel.Controls.Add(themeButton, 0, 10);
+            railPanel.Controls.Add(guideButton, 0, 11);
+            railPanel.Controls.Add(exit, 0, 12);
+
+            overviewNav.Click += delegate { ShowNodesPage(false); };
+            nodesNav.Click += delegate { ShowNodesPage(true); };
             privacy.Click += delegate { if (PrivacyRequested != null) PrivacyRequested(this, EventArgs.Empty); };
             applicationsButton.Click += delegate { if (ApplicationsRequested != null) ApplicationsRequested(this, EventArgs.Empty); };
             profilesButton.Click += delegate { if (ProfilesRequested != null) ProfilesRequested(this, EventArgs.Empty); };
             diagnosticsButton.Click += delegate { if (DiagnosticsRequested != null) DiagnosticsRequested(this, EventArgs.Empty); };
-            guide.Click += delegate { using (var help = new GettingStartedForm(AppDomain.CurrentDomain.BaseDirectory,
-                StartupConfiguration.GetUserDataRoot(), false)) help.ShowDialog(this); };
+            themeButton.Click += delegate { SetLightTheme(!theme.Light); };
+            guideButton.Click += delegate
+            {
+                using (var help = new GettingStartedForm(AppDomain.CurrentDomain.BaseDirectory,
+                    StartupConfiguration.GetUserDataRoot(), false)) help.ShowDialog(this);
+            };
             exit.Click += delegate { if (ExitRequested != null) ExitRequested(this, EventArgs.Empty); };
 
-            var main = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6,
-                Padding = new Padding(24, 20, 24, 12) };
+            var main = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 6,
+                Padding = new Padding(26, 20, 26, 12),
+                Margin = new Padding(0)
+            };
             mainLayout = main;
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 90));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));
-            main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 82));   // 0: header
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 78));   // 1: readiness banner (must stay 78 * layoutScale)
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 118));  // 2: stats bento grid
+            main.RowStyles.Add(new RowStyle(SizeType.Percent, 100));   // 3: body (overview / nodes)
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));   // 4: totals bar
+            main.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));   // 5: footer
             shell.Controls.Add(main, 1, 0);
-            var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
+
+            // Header bar
+            var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
             header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 176));
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 184));
+            header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 124));
             var title = new Panel { Dock = DockStyle.Fill };
-            pageTitle = new Label { Text = "连接概览", AutoSize = true,
-                Font = new Font(Font.FontFamily, 23F, FontStyle.Bold), Location = new Point(0, 0) };
+            pageTitle = new Label
+            {
+                Text = "连接概览",
+                AutoSize = true,
+                Font = UiTheme.HeadingFont(21F),
+                Location = new Point(0, 2),
+                ForeColor = palette.TextPrimary
+            };
+            primaryLabels.Add(pageTitle);
+            applicationValue = new Label
+            {
+                Text = "当前应用：Codex",
+                AutoSize = true,
+                Location = new Point(2, 47),
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
+                ForeColor = palette.TextSecondary
+            };
+            secondaryLabels.Add(applicationValue);
             title.Controls.Add(pageTitle);
-            applicationValue = new Label { Text = "当前应用：Codex", AutoSize = true, Location = new Point(2, 51),
-                ForeColor = Color.FromArgb(139, 148, 158) };
             title.Controls.Add(applicationValue);
             header.Controls.Add(title, 0, 0);
-            startButton = MakeButton("启动 / 恢复", Color.FromArgb(31, 111, 235));
-            stopButton = MakeButton("停止代理", Color.FromArgb(48, 54, 61));
+
+            startButton = MakeButton("启动 / 恢复", UiButtonRole.Primary);
+            stopButton = MakeButton("停止代理", UiButtonRole.Secondary);
             startButton.Dock = stopButton.Dock = DockStyle.Top;
             startButton.Height = stopButton.Height = 40;
-            startButton.Margin = stopButton.Margin = new Padding(6, 16, 0, 0);
+            startButton.Margin = new Padding(8, 14, 0, 0);
+            stopButton.Margin = new Padding(8, 14, 0, 0);
             header.Controls.Add(startButton, 1, 0);
             header.Controls.Add(stopButton, 2, 0);
             startButton.Click += delegate { if (StartRequested != null) StartRequested(this, EventArgs.Empty); };
             stopButton.Click += delegate { if (StopRequested != null) StopRequested(this, EventArgs.Empty); };
             main.Controls.Add(header, 0, 0);
-            readinessValue = new Label { Dock = DockStyle.Fill, AutoEllipsis = true,
-                ForeColor = Color.FromArgb(170, 185, 202), AccessibleName = "应用启动条件与连接验证说明",
-                Margin = new Padding(0, 0, 0, 10) };
-            main.Controls.Add(readinessValue, 0, 1);
 
-            var stats = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1,
-                BackColor = Color.FromArgb(22, 27, 34), Margin = new Padding(0, 0, 0, 18) };
+            // Readiness status banner card
+            readinessCard = MakeCard(new Padding(16, 10, 16, 10), new Padding(0, 2, 0, 12));
+            readinessCard.CornerRadius = 10;
+            readinessCard.AccentStrip = palette.Accent;
+            readinessValue = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                ForeColor = palette.TextSecondary,
+                Font = UiTheme.BodyFont(9.2F, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleLeft,
+                AccessibleName = "应用启动条件与连接验证说明"
+            };
+            secondaryLabels.Add(readinessValue);
+            readinessCard.Controls.Add(readinessValue);
+            main.Controls.Add(readinessCard, 0, 1);
+
+            // Bento Stats Grid (5 separate rounded cards with clean gaps)
+            var stats = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 5,
+                RowCount = 1,
+                Margin = new Padding(0, 0, 0, 14)
+            };
             statsPanel = stats;
             foreach (float width in new[] { 19F, 27F, 19F, 19F, 16F })
                 stats.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, width));
-            statusValue = AddCard(stats, 0, "本地代理入口", "已停止", ForeColor);
-            nodeValue = AddCard(stats, 1, "当前节点", "—", ForeColor);
-            downloadValue = AddCard(stats, 2, "下载速度", "0 B/s", ForeColor);
-            uploadValue = AddCard(stats, 3, "上传速度", "0 B/s", ForeColor);
-            connectionsValue = AddCard(stats, 4, "活动连接", "0", ForeColor);
+            statusValue = AddStatCard(stats, 0, "本地代理入口", "已停止", true);
+            nodeValue = AddStatCard(stats, 1, "当前节点", "—", false);
+            downloadValue = AddStatCard(stats, 2, "下载速度", "0 B/s", false);
+            uploadValue = AddStatCard(stats, 3, "上传速度", "0 B/s", false);
+            connectionsValue = AddStatCard(stats, 4, "活动连接", "0", false);
             main.Controls.Add(stats, 0, 2);
 
-            var nodes = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5,
-                BackColor = Color.FromArgb(22, 27, 34), Padding = new Padding(16, 12, 16, 0) };
-            nodesPanel = nodes;
-            nodes.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
-            nodes.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-            nodes.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
-            nodes.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            nodes.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+            // Body switcher container
             var pageBody = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0) };
             main.Controls.Add(pageBody, 0, 3);
-            pageBody.Controls.Add(nodes);
-            var nodeHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+
+            // Page 1: Overview Bento Grid
+            var overviewGrid = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0)
+            };
+            overviewGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
+            overviewGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            overviewSummary = overviewGrid;
+
+            var profileCard = MakeCard(new Padding(20, 16, 20, 16), new Padding(0, 0, 0, 12));
+            var profileCardLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) };
+            profileCardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            profileCardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            profileCardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            profileSummary = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                Font = UiTheme.HeadingFont(11.5F),
+                ForeColor = palette.TextPrimary
+            };
+            primaryLabels.Add(profileSummary);
+            var profileDesc = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                Text = "当前应用绑定或跟随此代理档案。节点筛选、测速、收藏与策略组引用统一在“节点与策略”页管理。",
+                Font = UiTheme.BodyFont(9.2F, FontStyle.Regular),
+                ForeColor = palette.TextSecondary
+            };
+            secondaryLabels.Add(profileDesc);
+            var quickActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 4, 0, 0) };
+            var browseNodes = MakeButton("查看节点与策略 →", UiButtonRole.Primary);
+            browseNodes.Width = 176; browseNodes.Height = 36; browseNodes.Margin = new Padding(0, 0, 10, 0);
+            browseNodes.Click += delegate { ShowNodesPage(true); };
+            historyButton = MakeButton("会话记录", UiButtonRole.Secondary);
+            historyButton.Width = 116; historyButton.Height = 36; historyButton.Margin = new Padding(0, 0, 10, 0);
+            historyButton.Click += delegate { ShowHistory(); };
+            processesButton = MakeButton("检测 / 结束应用进程", UiButtonRole.Secondary);
+            processesButton.Width = 178; processesButton.Height = 36; processesButton.Margin = new Padding(0);
+            processesButton.Click += delegate { if (ProcessesRequested != null) ProcessesRequested(this, EventArgs.Empty); };
+            quickActions.Controls.Add(browseNodes);
+            quickActions.Controls.Add(historyButton);
+            quickActions.Controls.Add(processesButton);
+            profileCardLayout.Controls.Add(profileSummary, 0, 0);
+            profileCardLayout.Controls.Add(profileDesc, 0, 1);
+            profileCardLayout.Controls.Add(quickActions, 0, 2);
+            profileCard.Controls.Add(profileCardLayout);
+            overviewGrid.Controls.Add(profileCard, 0, 0);
+
+            var bottomBento = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            bottomBento.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+            bottomBento.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+
+            var guidanceCard = MakeCard(new Padding(20, 14, 20, 14), new Padding(0, 0, 6, 0));
+            var guidanceLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            guidanceLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            guidanceLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var guidanceTitle = new Label
+            {
+                Text = "运行边界与提示",
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont(10.5F),
+                ForeColor = palette.TextPrimary
+            };
+            primaryLabels.Add(guidanceTitle);
+            var guidanceBody = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                Font = UiTheme.BodyFont(9.2F, FontStyle.Regular),
+                ForeColor = palette.TextSecondary,
+                Text = "• 打开管理器不会自动启动应用，正常启停不修改 Windows 系统代理。\r\n" +
+                       "• 更换应用或代理档案前，请先点击顶部“停止代理”。\r\n" +
+                       "• 停止代理不会关闭应用，也不保证自动直连；后台残留进程可用上方入口核查。"
+            };
+            secondaryLabels.Add(guidanceBody);
+            guidanceLayout.Controls.Add(guidanceTitle, 0, 0);
+            guidanceLayout.Controls.Add(guidanceBody, 0, 1);
+            guidanceCard.Controls.Add(guidanceLayout);
+            bottomBento.Controls.Add(guidanceCard, 0, 0);
+
+            var shortcutsCard = MakeCard(new Padding(20, 14, 20, 14), new Padding(6, 0, 0, 0));
+            var shortcutsLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            shortcutsLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            shortcutsLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            shortcutsLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var shortcutsTitle = new Label
+            {
+                Text = "键盘快捷键",
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont(10.5F),
+                ForeColor = palette.TextPrimary
+            };
+            primaryLabels.Add(shortcutsTitle);
+            var shortcutGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 4, Margin = new Padding(0, 2, 0, 0) };
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            for (int i = 0; i < 3; i++) shortcutGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            shortcutGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            AddShortcutRow(shortcutGrid, 0, "Ctrl+1", "连接概览", "Ctrl+T", "切换深/浅主题");
+            AddShortcutRow(shortcutGrid, 1, "Ctrl+2", "节点与策略", "Ctrl+H", "本次会话记录");
+            AddShortcutRow(shortcutGrid, 2, "Ctrl+F", "搜索节点", "F1", "帮助与版本");
+            shortcutsLayout.Controls.Add(shortcutsTitle, 0, 0);
+            shortcutsLayout.Controls.Add(shortcutGrid, 0, 1);
+            shortcutsCard.Controls.Add(shortcutsLayout);
+            bottomBento.Controls.Add(shortcutsCard, 1, 0);
+
+            overviewGrid.Controls.Add(bottomBento, 0, 1);
+            pageBody.Controls.Add(overviewGrid);
+
+            // Page 2: Nodes & Strategy Card
+            var nodesCard = MakeCard(new Padding(18, 14, 18, 10), new Padding(0));
+            nodesPanel = nodesCard;
+            var nodes = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 5,
+                Margin = new Padding(0)
+            };
+            nodes.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            nodes.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            nodes.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            nodes.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            nodes.RowStyles.Add(new RowStyle(SizeType.Absolute, 38));
+            nodesCard.Controls.Add(nodes);
+
+            var nodeHeader = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
             nodeHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            nodeHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
-            nodePageHint = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
+            nodeHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+            nodePageHint = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                ForeColor = palette.TextSecondary,
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular)
+            };
+            secondaryLabels.Add(nodePageHint);
+            groupsButton = MakeButton("策略组与引用", UiButtonRole.Secondary);
             groupsButton.Dock = DockStyle.Top;
+            groupsButton.Height = 34;
+            groupsButton.Click += delegate { if (GroupsRequested != null) GroupsRequested(this, EventArgs.Empty); };
             nodeHeader.Controls.Add(nodePageHint, 0, 0);
             nodeHeader.Controls.Add(groupsButton, 1, 0);
             nodes.Controls.Add(nodeHeader, 0, 0);
-            var summary = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 1, RowCount = 4,
-                BackColor = Color.FromArgb(22, 27, 34) };
-            overviewSummary = summary;
-            summary.RowStyles.Add(new RowStyle(SizeType.Absolute, 54));
-            summary.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
-            summary.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-            summary.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            profileSummary = new Label { Dock = DockStyle.Fill, AutoEllipsis = true,
-                Font = new Font(Font.FontFamily, 12F, FontStyle.Bold) };
-            summary.Controls.Add(profileSummary, 0, 0);
-            summary.Controls.Add(new Label { Dock = DockStyle.Fill, AutoEllipsis = true,
-                Text = "当前应用使用此档案。节点选择、测速、收藏和策略组引用统一在“节点与策略”中管理。",
-                ForeColor = Color.FromArgb(170, 185, 202) }, 0, 1);
-            var browseNodes = MakeButton("查看节点与策略 →", Color.FromArgb(48, 54, 61));
-            browseNodes.Width = 190; browseNodes.Height = 38;
-            browseNodes.Click += delegate { ShowNodesPage(true); };
-            var quickActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-            quickActions.Controls.Add(browseNodes);
-            historyButton = MakeButton("会话记录", Color.FromArgb(48,54,61));
-            historyButton.Width = 120; historyButton.Height = 38;
-            historyButton.Click += delegate { ShowHistory(); };
-            quickActions.Controls.Add(historyButton);
-            summary.Controls.Add(quickActions, 0, 2);
-            summary.Controls.Add(new Label { Dock = DockStyle.Fill, AutoEllipsis = true,
-                Text = "使用提示\r\n打开管理器不会自动启动应用；更换应用或档案前先停止代理。\r\n停止代理不关闭应用，也不保证自动直连。\r\n\r\nCtrl+1 概览 · Ctrl+2 节点 · Ctrl+F 搜索\r\nCtrl+T 主题 · Ctrl+H 会话记录 · F1 帮助",
-                ForeColor = Color.FromArgb(139, 148, 158) }, 0, 3);
-            pageBody.Controls.Add(summary);
-            var filters = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1 };
+
+            var filters = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = new Padding(0) };
             filters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 146));
-            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
-            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
-            nodeSearch = new TextBox { Dock = DockStyle.Top, AccessibleName = "搜索名称或协议",
-                BackColor = Color.FromArgb(13, 17, 23), ForeColor = ForeColor, Margin = new Padding(0, 4, 12, 4) };
-            nodeSort = new UiComboBox { Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList,
-                AccessibleName = "节点排序", Margin = new Padding(0, 4, 8, 4) };
-            nodeSearch.HandleCreated += delegate { SendMessage(nodeSearch.Handle, 0x1501, new IntPtr(1), "搜索名称或协议"); };
-            nodeSort.DrawMode = DrawMode.OwnerDrawFixed;
-            nodeSort.ItemHeight = 24;
-            nodeSort.BackColor = Color.FromArgb(22, 27, 34);
-            nodeSort.ForeColor = ForeColor;
-            nodeSort.DrawItem += delegate(object sender, DrawItemEventArgs e)
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 152));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 102));
+            filters.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+
+            searchShell = new Panel { Dock = DockStyle.Top, Height = 32, Padding = new Padding(8, 5, 8, 4), Margin = new Padding(0, 3, 10, 3) };
+            searchShell.Paint += PaintSearchShell;
+            nodeSearch = new TextBox
             {
-                using (var brush = new SolidBrush(theme.ColorFor(Color.FromArgb(22, 27, 34)))) e.Graphics.FillRectangle(brush, e.Bounds);
-                int index = e.Index >= 0 ? e.Index : nodeSort.SelectedIndex;
-                if (index >= 0) TextRenderer.DrawText(e.Graphics, Convert.ToString(nodeSort.Items[index]), Font, e.Bounds, ForeColor,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+                Dock = DockStyle.Fill,
+                BorderStyle = BorderStyle.None,
+                AccessibleName = "搜索名称或协议",
+                BackColor = palette.SurfaceInput,
+                ForeColor = palette.TextPrimary,
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular)
+            };
+            nodeSearch.HandleCreated += delegate { SendMessage(nodeSearch.Handle, 0x1501, new IntPtr(1), "搜索节点名称或协议…"); };
+            nodeSearch.GotFocus += delegate { searchShell.Invalidate(); };
+            nodeSearch.LostFocus += delegate { searchShell.Invalidate(); };
+            searchShell.Controls.Add(nodeSearch);
+
+            nodeSort = new UiComboBox
+            {
+                Dock = DockStyle.Top,
+                AccessibleName = "节点排序",
+                Margin = new Padding(0, 3, 10, 3)
             };
             nodeSort.Items.AddRange(new object[] { "原始顺序", "名称 A–Z", "延迟从低到高" });
             nodeSort.SelectedIndex = 0;
-            favoritesOnly = new CheckBox { Text = "仅看收藏", Dock = DockStyle.Fill, Margin = new Padding(2, 0, 0, 0) };
-            var clear = MakeButton("清除筛选", Color.FromArgb(48, 54, 61));
+
+            favoritesOnly = new CheckBox
+            {
+                Text = "仅看收藏",
+                Dock = DockStyle.Fill,
+                Margin = new Padding(2, 0, 0, 0),
+                ForeColor = palette.TextPrimary
+            };
+            var clear = MakeButton("清除筛选", UiButtonRole.Ghost);
             clear.Dock = DockStyle.Top;
-            filters.Controls.Add(nodeSearch, 0, 0);
+            clear.Height = 32;
+            clear.Margin = new Padding(0, 3, 0, 0);
+            filters.Controls.Add(searchShell, 0, 0);
             filters.Controls.Add(nodeSort, 1, 0);
             filters.Controls.Add(favoritesOnly, 2, 0);
             filters.Controls.Add(clear, 3, 0);
             nodes.Controls.Add(filters, 0, 1);
-            var toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+
+            var toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112));
-            var tools = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-            testButton = MakeButton("测试延迟", Color.FromArgb(48, 54, 61));
-            fastestButton = MakeButton("选择最快", Color.FromArgb(48, 54, 61));
-            refreshButton = MakeButton("刷新订阅", Color.FromArgb(48, 54, 61));
-            favoriteButton = MakeButton("收藏选中", Color.FromArgb(48, 54, 61));
-            foreach (Button button in new[] { testButton, fastestButton, refreshButton, favoriteButton })
-            { button.Width = 96; tools.Controls.Add(button); }
-            switchButton = MakeButton("切换节点", Color.FromArgb(31, 111, 235));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+            var tools = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
+            testButton = MakeButton("测试延迟", UiButtonRole.Secondary);
+            fastestButton = MakeButton("选择最快", UiButtonRole.Secondary);
+            refreshButton = MakeButton("刷新订阅", UiButtonRole.Secondary);
+            favoriteButton = MakeButton("收藏选中", UiButtonRole.Secondary);
+            foreach (UiButton button in new[] { testButton, fastestButton, refreshButton, favoriteButton })
+            {
+                button.Width = 96;
+                button.Height = 34;
+                button.Margin = new Padding(0, 0, 8, 0);
+                tools.Controls.Add(button);
+            }
+            switchButton = MakeButton("切换节点", UiButtonRole.Primary);
             switchButton.Dock = DockStyle.Top;
+            switchButton.Height = 34;
+            switchButton.Margin = new Padding(0, 3, 0, 0);
             toolbar.Controls.Add(tools, 0, 0);
             toolbar.Controls.Add(switchButton, 1, 0);
             nodes.Controls.Add(toolbar, 0, 2);
-            nodeList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
-                HideSelection = false, BorderStyle = BorderStyle.None, BackColor = Color.FromArgb(22, 27, 34),
-                ForeColor = ForeColor, HeaderStyle = ColumnHeaderStyle.Nonclickable, MultiSelect = false,
-                ShowItemToolTips = true, AccessibleName = "节点列表" };
+
+            nodeList = new ListView
+            {
+                Dock = DockStyle.Fill,
+                View = View.Details,
+                FullRowSelect = true,
+                HideSelection = false,
+                BorderStyle = BorderStyle.None,
+                BackColor = palette.Surface,
+                ForeColor = palette.TextPrimary,
+                HeaderStyle = ColumnHeaderStyle.Nonclickable,
+                MultiSelect = false,
+                ShowItemToolTips = true,
+                AccessibleName = "节点列表",
+                OwnerDraw = true
+            };
             nodeList.Columns.Add("节点", 260);
             nodeList.Columns.Add("协议", 116);
-            nodeList.Columns.Add("延迟", 112);
-            nodeList.Columns.Add("状态", 96);
+            nodeList.Columns.Add("延迟", 114);
+            nodeList.Columns.Add("状态", 104);
             nodeList.Columns.Add("收藏", 58);
-            var rowSize = new ImageList { ImageSize = new Size(1, 36) };
-            var spacer = new Bitmap(1, 36);
+            var rowSize = new ImageList { ImageSize = new Size(1, 38) };
+            var spacer = new Bitmap(1, 38);
             rowSize.Images.Add(spacer);
             nodeList.SmallImageList = rowSize;
             Disposed += delegate { rowSize.Dispose(); spacer.Dispose(); };
-            nodeList.OwnerDraw = true;
-            nodeList.DrawColumnHeader += delegate(object sender, DrawListViewColumnHeaderEventArgs e)
-            {
-                using (var brush = new SolidBrush(theme.ColorFor(Color.FromArgb(33, 38, 45)))) e.Graphics.FillRectangle(brush, e.Bounds);
-                var bounds = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 16), e.Bounds.Height);
-                TextRenderer.DrawText(e.Graphics, e.Header.Text, Font, bounds, theme.ColorFor(Color.FromArgb(139, 148, 158)),
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
-            };
+            nodeList.DrawColumnHeader += DrawNodeHeader;
             nodeList.DrawItem += delegate { };
-            nodeList.DrawSubItem += delegate(object sender, DrawListViewSubItemEventArgs e)
+            nodeList.DrawSubItem += DrawNodeSubItem;
+            nodeList.Resize += delegate
             {
-                Color background = theme.ColorFor(e.Item.Selected ? Color.FromArgb(26, 55, 82) : Color.FromArgb(22, 27, 34));
-                using (var brush = new SolidBrush(background)) e.Graphics.FillRectangle(brush, e.Bounds);
-                var bounds = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 16), e.Bounds.Height);
-                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Font, bounds, theme.Light ? theme.ColorFor(e.Item.ForeColor) : e.Item.ForeColor,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
-            };
-            nodeList.Resize += delegate {
                 if (nodeList.ClientSize.Width > 0)
                     nodeList.Columns[0].Width = Math.Max((int)(180 * layoutScale), nodeList.ClientSize.Width -
-                        nodeList.Columns.Cast<ColumnHeader>().Skip(1).Sum(c => c.Width) - 4);
+                        nodeList.Columns.Cast<ColumnHeader>().Skip(1).Sum(c => c.Width));
             };
             nodes.Controls.Add(nodeList, 0, 3);
-            nodeCount = new Label { Dock = DockStyle.Fill, AutoEllipsis = true, ForeColor = Color.FromArgb(139, 148, 158),
-                TextAlign = ContentAlignment.MiddleLeft };
+
+            nodeCount = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                ForeColor = palette.TextMuted,
+                Font = UiTheme.BodyFont(9F, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            mutedLabels.Add(nodeCount);
             nodes.Controls.Add(nodeCount, 0, 4);
+            pageBody.Controls.Add(nodesCard);
+
             nodeList.SelectedIndexChanged += delegate { UpdateButtons(); };
             nodeSearch.TextChanged += delegate { RenderNodes(); };
             nodeSort.SelectedIndexChanged += delegate { RenderNodes(); };
@@ -330,28 +576,161 @@ namespace CodexProxyManager
             testButton.Click += delegate { if (TestRequested != null) TestRequested(this, EventArgs.Empty); };
             fastestButton.Click += delegate { if (FastestRequested != null) FastestRequested(this, EventArgs.Empty); };
             refreshButton.Click += delegate { if (RefreshProvidersRequested != null) RefreshProvidersRequested(this, EventArgs.Empty); };
-            switchButton.Click += delegate {
+            switchButton.Click += delegate
+            {
                 if (nodeList.SelectedItems.Count == 1 && NodeSwitchRequested != null)
                     NodeSwitchRequested(Convert.ToString(nodeList.SelectedItems[0].Tag));
             };
-            var totals = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
+
+            // Cumulative traffic bar
+            totalsCard = MakeCard(new Padding(16, 4, 16, 4), new Padding(0, 10, 0, 4));
+            totalsCard.CornerRadius = 10;
+            var totals = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
             totals.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             totals.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             downloadTotalValue = AddInlineStat(totals, 0, "累计下载", "0 B");
             uploadTotalValue = AddInlineStat(totals, 1, "累计上传", "0 B");
-            main.Controls.Add(totals, 0, 4);
-            var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2 };
+            totalsCard.Controls.Add(totals);
+            main.Controls.Add(totalsCard, 0, 4);
+
+            // Footer bar
+            var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 166));
-            footerValue = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
-                AutoEllipsis = true, ForeColor = Color.FromArgb(139, 148, 158), Font = new Font(Font.FontFamily, 9F) };
-            screenshotBox = new CheckBox { Text = "截图隐私模式", Dock = DockStyle.Fill };
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 146));
+            footerValue = new Label
+            {
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                AutoEllipsis = true,
+                ForeColor = palette.TextMuted,
+                Font = UiTheme.BodyFont(9F, FontStyle.Regular)
+            };
+            mutedLabels.Add(footerValue);
+            screenshotBox = new CheckBox
+            {
+                Text = "截图隐私模式",
+                Dock = DockStyle.Fill,
+                ForeColor = palette.TextSecondary,
+                Font = UiTheme.BodyFont(9.2F, FontStyle.Regular)
+            };
             screenshotBox.CheckedChanged += delegate { SetScreenshotPrivacy(screenshotBox.Checked); };
             footer.Controls.Add(footerValue, 0, 0);
             footer.Controls.Add(screenshotBox, 1, 0);
             main.Controls.Add(footer, 0, 5);
+
+            ApplyCurrentTheme();
             UpdateStatus(false, "已停止", "—", 0, 0, 0, 0, 0);
             ShowNodesPage(false);
+        }
+
+        private Label SectionCaption(string text)
+        {
+            var label = new Label
+            {
+                Text = text,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.BodyFont(8.5F, FontStyle.Bold),
+                ForeColor = theme.Palette.TextMuted,
+                Padding = new Padding(8, 2, 0, 0),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            mutedLabels.Add(label);
+            return label;
+        }
+
+        private void AddShortcutRow(TableLayoutPanel grid, int row, string k1, string d1, string k2, string d2)
+        {
+            var key1 = new Label { Text = k1, Dock = DockStyle.Fill, Font = UiTheme.MonoFont(8.8F), ForeColor = theme.Palette.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
+            var desc1 = new Label { Text = d1, Dock = DockStyle.Fill, Font = UiTheme.BodyFont(9F, FontStyle.Regular), ForeColor = theme.Palette.TextSecondary, TextAlign = ContentAlignment.MiddleLeft };
+            var key2 = new Label { Text = k2, Dock = DockStyle.Fill, Font = UiTheme.MonoFont(8.8F), ForeColor = theme.Palette.TextPrimary, TextAlign = ContentAlignment.MiddleLeft };
+            var desc2 = new Label { Text = d2, Dock = DockStyle.Fill, Font = UiTheme.BodyFont(9F, FontStyle.Regular), ForeColor = theme.Palette.TextSecondary, TextAlign = ContentAlignment.MiddleLeft };
+            primaryLabels.Add(key1); primaryLabels.Add(key2);
+            secondaryLabels.Add(desc1); secondaryLabels.Add(desc2);
+            grid.Controls.Add(key1, 0, row); grid.Controls.Add(desc1, 1, row);
+            grid.Controls.Add(key2, 2, row); grid.Controls.Add(desc2, 3, row);
+        }
+
+        private UiCardPanel MakeCard(Padding padding, Padding margin)
+        {
+            var card = new UiCardPanel { Dock = DockStyle.Fill, Padding = padding, Margin = margin };
+            cards.Add(card);
+            return card;
+        }
+
+        private void PaintSearchShell(object sender, PaintEventArgs e)
+        {
+            ThemePalette palette = theme.Palette;
+            using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(searchShell, palette)))
+                e.Graphics.FillRectangle(clear, searchShell.ClientRectangle);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle rect = new Rectangle(0, 0, Math.Max(1, searchShell.Width - 1), Math.Max(1, searchShell.Height - 1));
+            using (GraphicsPath path = UiGraphics.RoundedRect(rect, 7))
+            {
+                using (var bg = new SolidBrush(palette.SurfaceInput)) e.Graphics.FillPath(bg, path);
+                using (var pen = new Pen(nodeSearch.Focused ? palette.Accent : palette.Border, 1F)) e.Graphics.DrawPath(pen, path);
+            }
+        }
+
+        private void DrawNodeHeader(object sender, DrawListViewColumnHeaderEventArgs e)
+        {
+            ThemePalette palette = theme.Palette;
+            using (var brush = new SolidBrush(palette.SurfaceElevated)) e.Graphics.FillRectangle(brush, e.Bounds);
+            using (var pen = new Pen(palette.Border, 1F)) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            var bounds = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 16), e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, UiTheme.BodyFont(9F, FontStyle.Bold), bounds, palette.TextMuted,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        }
+
+        private void DrawNodeSubItem(object sender, DrawListViewSubItemEventArgs e)
+        {
+            ThemePalette palette = theme.Palette;
+            bool selected = e.Item.Selected;
+            Color bg = selected ? palette.ListRowSelected : (e.ItemIndex % 2 == 1 ? palette.ListRowAlt : palette.Surface);
+            using (var brush = new SolidBrush(bg)) e.Graphics.FillRectangle(brush, e.Bounds);
+            using (var sep = new Pen(palette.BorderSubtle, 1F))
+                e.Graphics.DrawLine(sep, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+
+            string text = e.SubItem.Text;
+            var bounds = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 16), e.Bounds.Height);
+
+            if (e.ColumnIndex == 3 && (text == "使用中" || text == "上次选择"))
+            {
+                bool isLive = text == "使用中";
+                Color pillBg = isLive ? palette.SuccessSoft : palette.AccentSoft;
+                Color pillFg = isLive ? palette.Success : palette.Accent;
+                int pillW = Math.Min(Math.Max(66, e.Bounds.Width - 18), 86);
+                Rectangle pill = new Rectangle(e.Bounds.X + 10, e.Bounds.Y + (e.Bounds.Height - 22) / 2, pillW, 22);
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (GraphicsPath path = UiGraphics.RoundedRect(pill, 11))
+                using (var fill = new SolidBrush(pillBg))
+                    e.Graphics.FillPath(fill, path);
+                if (isLive)
+                {
+                    using (var dot = new SolidBrush(pillFg))
+                        e.Graphics.FillEllipse(dot, pill.X + 8, pill.Y + 8, 6, 6);
+                }
+                Rectangle textRect = new Rectangle(pill.X + (isLive ? 17 : 6), pill.Y, pill.Width - (isLive ? 20 : 12), pill.Height);
+                TextRenderer.DrawText(e.Graphics, text, UiTheme.BodyFont(8.5F, FontStyle.Bold), textRect, pillFg,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
+                return;
+            }
+
+            Color fg = palette.TextPrimary;
+            if (e.ColumnIndex == 0 && e.Item.SubItems[3].Text == "使用中") fg = palette.Success;
+            else if (e.ColumnIndex == 1) fg = palette.TextSecondary;
+            else if (e.ColumnIndex == 2)
+            {
+                int ms;
+                if (text.EndsWith(" ms", StringComparison.Ordinal) &&
+                    int.TryParse(text.Substring(0, text.Length - 3).Trim(), out ms))
+                    fg = ms < 160 ? palette.Success : (ms < 400 ? palette.Warning : palette.Danger);
+                else fg = palette.TextMuted;
+            }
+            else if (e.ColumnIndex == 3) fg = palette.TextMuted;
+            else if (e.ColumnIndex == 4) fg = palette.Warning;
+
+            TextRenderer.DrawText(e.Graphics, text, Font, bounds, fg,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
         }
 
         internal void ShowNodesPage(bool show)
@@ -359,16 +738,17 @@ namespace CodexProxyManager
             mainLayout.SuspendLayout();
             nodesPanel.Visible = show;
             overviewSummary.Visible = !show;
-            readinessValue.Visible = statsPanel.Visible = !show;
+            readinessCard.Visible = statsPanel.Visible = !show;
             mainLayout.RowStyles[1].Height = show ? 0 : 78 * layoutScale;
             mainLayout.RowStyles[2].Height = show ? 0 : 118 * layoutScale;
             pageTitle.Text = show ? "节点与策略" : "连接概览";
-            overviewNav.BackColor = Color.FromArgb(show ? 22 : 26, show ? 27 : 55, show ? 34 : 82);
-            nodesNav.BackColor = Color.FromArgb(show ? 26 : 22, show ? 55 : 27, show ? 82 : 34);
+            overviewNav.ActiveNav = !show;
+            nodesNav.ActiveNav = show;
+            overviewNav.Invalidate();
+            nodesNav.Invalidate();
             mainLayout.ResumeLayout(true);
             if (show) nodeSearch.Focus();
             else startButton.Focus();
-            if (theme.Light) theme.Apply(this);
         }
 
         protected override void ScaleControl(SizeF factor, BoundsSpecified specified)
@@ -384,14 +764,17 @@ namespace CodexProxyManager
         }
 
         internal void SetLightTheme(bool light) { SetLightTheme(light, true); }
+
         private void SetLightTheme(bool light, bool save)
         {
             if (theme.Light != light)
             {
-                theme.Light = light; theme.Apply(this);
-                Invalidate(true);
+                theme.Light = light;
+                UiTheme.IsLight = light;
                 themeButton.Text = light ? "切换深色主题" : "切换浅色主题";
+                ApplyCurrentTheme();
                 RenderNodes();
+                Invalidate(true);
             }
             if (save && themePreference != null)
             {
@@ -400,7 +783,50 @@ namespace CodexProxyManager
             }
         }
 
+        private void ApplyCurrentTheme()
+        {
+            ThemePalette palette = theme.Palette;
+            UiTheme.IsLight = theme.Light;
+            BackColor = palette.Canvas;
+            ForeColor = palette.TextPrimary;
+            railPanel.ApplyTheme(palette);
+            brandEmblem.ApplyTheme(palette);
+            foreach (UiCardPanel card in cards) card.ApplyTheme(palette);
+            UiTheme.ApplyTree(this, palette);
+            foreach (Label label in primaryLabels) label.ForeColor = palette.TextPrimary;
+            foreach (Label label in secondaryLabels) label.ForeColor = palette.TextSecondary;
+            foreach (Label label in mutedLabels) label.ForeColor = palette.TextMuted;
+            nodeList.BackColor = palette.Surface;
+            nodeList.ForeColor = palette.TextPrimary;
+            searchShell.BackColor = palette.Surface;
+            searchShell.Invalidate();
+            screenshotBox.ForeColor = palette.TextSecondary;
+            ApplyStatusAccent();
+            ApplyReadinessAccent();
+        }
+
+        private void ApplyStatusAccent()
+        {
+            ThemePalette palette = theme.Palette;
+            statusValue.ForeColor = !active ? palette.TextMuted :
+                currentStatusText == "入口可用" ? palette.Success : palette.Warning;
+        }
+
+        private void ApplyReadinessAccent()
+        {
+            ThemePalette palette = theme.Palette;
+            if (active) readinessCard.AccentStrip = palette.Success;
+            else if (readiness.Kind == LaunchReadinessKind.Launch || readiness.Kind == LaunchReadinessKind.Resume)
+                readinessCard.AccentStrip = palette.Success;
+            else if (readiness.Kind == LaunchReadinessKind.Checking)
+                readinessCard.AccentStrip = palette.Accent;
+            else
+                readinessCard.AccentStrip = palette.Warning;
+            readinessCard.Invalidate();
+        }
+
         internal void RecordEvent(SessionEvent kind) { history.Add(kind); }
+
         private void ShowHistory()
         {
             if (screenshotPrivacy) return;
@@ -412,6 +838,7 @@ namespace CodexProxyManager
             if (HandleShortcut(keyData)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
         }
+
         internal bool HandleShortcut(Keys keys)
         {
             if (keys == (Keys.Control | Keys.D1)) { ShowNodesPage(false); return true; }
@@ -423,48 +850,48 @@ namespace CodexProxyManager
             return false;
         }
 
-        private static Button NavButton(string text)
+        private UiButton NavButton(string text)
         {
-            var button = MakeButton(text, Color.FromArgb(22, 27, 34));
-            button.Dock = DockStyle.Fill;
-            button.TextAlign = ContentAlignment.MiddleLeft;
-            button.Padding = new Padding(10, 0, 0, 0);
-            button.Margin = new Padding(0, 2, 0, 2);
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(33, 43, 56);
+            var button = new UiButton
+            {
+                Text = text,
+                Role = UiButtonRole.Nav,
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Padding = new Padding(12, 0, 0, 0),
+                Margin = new Padding(0, 2, 0, 2),
+                CornerRadius = 8,
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular)
+            };
             return button;
         }
 
-        private static Panel MakePanel()
+        private Label AddStatCard(TableLayoutPanel table, int column, string caption, string value, bool isStatus)
         {
-            return new Panel
-            {
-                Dock = DockStyle.Fill,
-                BackColor = Color.FromArgb(22, 27, 34),
-                Margin = new Padding(0)
-            };
-        }
-
-        private static Label AddCard(TableLayoutPanel table, int column, string caption, string value, Color accent)
-        {
-            Panel card = MakePanel();
-            card.Margin = new Padding(0);
+            ThemePalette palette = theme.Palette;
+            int leftMargin = column == 0 ? 0 : 5;
+            int rightMargin = column == 4 ? 0 : 5;
+            UiCardPanel card = MakeCard(new Padding(14, 12, 14, 12), new Padding(leftMargin, 0, rightMargin, 0));
             Label captionLabel = new Label
             {
                 Text = caption,
                 AutoSize = true,
-                ForeColor = Color.FromArgb(139, 148, 158),
-                Location = new Point(16, 14)
+                ForeColor = palette.TextMuted,
+                Font = UiTheme.BodyFont(8.8F, FontStyle.Regular),
+                Location = new Point(14, 14)
             };
+            mutedLabels.Add(captionLabel);
             Label valueLabel = new Label
             {
                 Text = value,
                 AutoEllipsis = true,
-                ForeColor = accent,
-                Font = new Font("Segoe UI Semibold", 16F, FontStyle.Bold),
-                Location = new Point(16, 46),
+                ForeColor = palette.TextPrimary,
+                Font = new Font("Segoe UI Semibold", 15F, FontStyle.Bold),
+                Location = new Point(14, 44),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Size = new Size(100, 38)
+                Size = new Size(100, 36)
             };
+            if (!isStatus) primaryLabels.Add(valueLabel);
             card.Controls.Add(captionLabel);
             card.Controls.Add(valueLabel);
             card.Resize += delegate { valueLabel.Width = Math.Max(60, card.ClientSize.Width - 24); };
@@ -472,42 +899,45 @@ namespace CodexProxyManager
             return valueLabel;
         }
 
-        private static Label AddInlineStat(TableLayoutPanel table, int column, string caption, string value)
+        private Label AddInlineStat(TableLayoutPanel table, int column, string caption, string value)
         {
+            ThemePalette palette = theme.Palette;
             Panel panel = new Panel { Dock = DockStyle.Fill };
             Label captionLabel = new Label
             {
                 Text = caption,
-                ForeColor = Color.FromArgb(139, 148, 158),
-                Location = new Point(0, 16),
+                ForeColor = palette.TextMuted,
+                Font = UiTheme.BodyFont(9F, FontStyle.Regular),
+                Location = new Point(0, 7),
                 AutoSize = true
             };
+            mutedLabels.Add(captionLabel);
             Label valueLabel = new Label
             {
                 Text = value,
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI Semibold", 11F, FontStyle.Bold),
-                Location = new Point(82, 14),
+                ForeColor = palette.TextPrimary,
+                Font = new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold),
+                Location = new Point(74, 5),
                 AutoSize = true
             };
+            primaryLabels.Add(valueLabel);
             panel.Controls.Add(captionLabel);
             panel.Controls.Add(valueLabel);
             table.Controls.Add(panel, column, 0);
             return valueLabel;
         }
 
-        private static Button MakeButton(string text, Color color)
+        private static UiButton MakeButton(string text, UiButtonRole role)
         {
-            Button button = new UiButton();
-            button.Text = text;
-            button.Width = 118;
-            button.Height = 34;
-            button.Margin = new Padding(0, 0, 4, 4);
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 0;
-            button.BackColor = color;
-            button.ForeColor = Color.White;
-            button.Cursor = Cursors.Hand;
+            var button = new UiButton
+            {
+                Text = text,
+                Role = role,
+                Width = 118,
+                Height = 34,
+                Margin = new Padding(0, 0, 4, 4),
+                CornerRadius = 8
+            };
             return button;
         }
 
@@ -519,9 +949,10 @@ namespace CodexProxyManager
         {
             bool activeChanged = active != isActive;
             active = isActive;
+            currentStatusText = status;
             statusValue.Text = status;
-            statusValue.ForeColor = !isActive ? Color.FromArgb(139, 148, 158) :
-                status == "入口可用" ? Color.FromArgb(63, 185, 80) : Color.FromArgb(210, 160, 70);
+            ApplyStatusAccent();
+            ApplyReadinessAccent();
             nodeValue.Text = DisplayNode(node);
             downloadValue.Text = FormatRate(downBytes);
             uploadValue.Text = FormatRate(upBytes);
@@ -556,6 +987,7 @@ namespace CodexProxyManager
         internal void SetReadiness(LaunchReadiness value)
         {
             readiness = value ?? LaunchReadiness.Checking();
+            ApplyReadinessAccent();
             UpdateButtons();
         }
 
@@ -609,10 +1041,6 @@ namespace CodexProxyManager
                 item.SubItems.Add(favorites.Contains(node.Name) ? "★" : "");
                 item.ToolTipText = screenshotPrivacy ? "" : node.Name;
                 item.Tag = node.Name;
-                if (isCurrent)
-                {
-                    item.ForeColor = Color.FromArgb(63, 185, 80);
-                }
                 nodeList.Items.Add(item);
                 if (String.Equals(selected, node.Name, StringComparison.Ordinal)) item.Selected = true;
             }
@@ -650,7 +1078,8 @@ namespace CodexProxyManager
                 readinessValue.Text = (active ? "应用：本次会话已启动或恢复；启动参数的实际效果待验证。停止代理不会关闭应用，也不保证自动直连。" : readiness.Hint) +
                     "\r\n目标网站连通性：未检测；入口可用不等于网站可用或隐私验证通过。";
             stopButton.Enabled = !busy && active;
-            stopButton.BackColor = active ? Color.FromArgb(31, 111, 235) : Color.FromArgb(48, 54, 61);
+            stopButton.Role = active ? UiButtonRole.Danger : UiButtonRole.Secondary;
+            stopButton.Invalidate();
             if (groupsButton != null) groupsButton.Enabled = !busy && active && !screenshotPrivacy;
             if (nodePageHint != null) nodePageHint.Text = busy ? "正在处理，请稍候…" : active ? "入口成员 · 测速不代表最大带宽" :
                 catalog.Count == 0 ? "代理已停止 · 启动后可获取节点与策略" : "代理已停止 · 上次列表仅供参考，启动后刷新";
@@ -663,7 +1092,7 @@ namespace CodexProxyManager
             diagnosticsButton.Enabled = !busy;
             guideButton.Enabled = !screenshotPrivacy;
             if (historyButton != null) historyButton.Enabled = !screenshotPrivacy;
-            if (theme.Light) theme.Apply(this);
+            if (processesButton != null) processesButton.Enabled = !busy && !active && !screenshotPrivacy;
         }
 
         internal void SetScreenshotPrivacy(bool enabled)

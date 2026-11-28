@@ -277,28 +277,40 @@ namespace CodexProxyManager
 
         private volatile bool sessionActive;
         private volatile bool busy;
-        private volatile bool sawCodex;
         private bool allowExit;
-        private int noCodexTicks;
-        private int dashboardTicks;
-        private int healthCheckTicks;
-        private int healthCheckRunning;
+        private int sessionRevision;
+        private long previousDownloadTotal;
+        private SessionCoordinator coordinator = new SessionCoordinator();
+        private TrafficMeter trafficMeter = new TrafficMeter();
         private ProxySessionService sessionService;
         private NodeControlService nodeService;
         private readonly DashboardPoller dashboardPoller = new DashboardPoller();
-        private int sessionRevision;
         private readonly LaunchReadinessPoller readinessPoller = new LaunchReadinessPoller();
         private readonly AdvisoryExecutableResolver readinessExecutable = new AdvisoryExecutableResolver();
         private LaunchReadiness readiness = LaunchReadiness.Checking();
-        private int readinessRevision = -1;
-        private DateTime nextReadinessCheck;
-        private volatile bool coreReachable;
-        private long previousDownloadTotal;
-        private long previousUploadTotal;
-        private DateTime previousTrafficSample;
         private string proxyGroupName;
         private string currentNodeName;
         private List<NodeInfo> currentNodes = new List<NodeInfo>();
+
+        private SessionCoordinator EnsureCoordinator()
+        {
+            if (coordinator == null) coordinator = new SessionCoordinator();
+            return coordinator;
+        }
+
+        private TrafficMeter EnsureTrafficMeter()
+        {
+            if (trafficMeter == null) trafficMeter = new TrafficMeter();
+            return trafficMeter;
+        }
+
+        private void SyncProjectedState()
+        {
+            SessionCoordinator state = EnsureCoordinator();
+            sessionActive = state.IsActive;
+            busy = state.IsBusy;
+            Volatile.Write(ref sessionRevision, state.Revision);
+        }
 
         internal ManagerContext(StartupProfile startup)
         {
@@ -349,13 +361,23 @@ namespace CodexProxyManager
             host.NodeSwitchRequested += delegate(string node) { BeginNodeSwitch(node); };
             host.ProfilesRequested += delegate { OpenProfileManager(); };
             host.ApplicationsRequested += delegate { OpenConfiguration(true); };
+            host.ProcessesRequested += delegate { OpenApplicationProcesses(); };
             host.GroupsRequested += delegate
             {
                 if (busy || host.ScreenshotPrivacy) return;
                 if (!sessionActive) { Notify("请先启动代理，再查看策略组与引用。", ToolTipIcon.Info); return; }
-                busy = true; Interlocked.Increment(ref sessionRevision);
+                int opRev;
+                if (!EnsureCoordinator().TryBeginOperation(true, false, out opRev)) return;
+                SyncProjectedState();
                 try { using (var form = new StrategyGroupsForm(nodeService)) form.ShowDialog(host); }
-                finally { nodeService.Health.Reset(); busy = false; Interlocked.Increment(ref sessionRevision); dashboardTicks = 4; }
+                finally
+                {
+                    nodeService.Health.Reset();
+                    EnsureCoordinator().IncrementRevision();
+                    EnsureCoordinator().EndOperation();
+                    EnsureCoordinator().ForceCatalogRefreshNextTick();
+                    SyncProjectedState();
+                }
             };
             host.DiagnosticsRequested += delegate
             {
@@ -414,18 +436,14 @@ namespace CodexProxyManager
         {
             // Opening the manager never starts an application. Only explicit
             // dashboard/tray start actions may call BeginStart.
+            SessionCoordinator state = EnsureCoordinator();
             bool codexRunning = sessionActive && IsCodexRunning();
-            if (sessionActive && sawCodex)
-            {
-                if (codexRunning)
-                    noCodexTicks = 0;
-                else if (++noCodexTicks >= 4)
-                    BeginStop(false);
-            }
+            if (state.RecordTargetPresence(codexRunning))
+                BeginStop(false);
 
             if (busy)
                 SetStatus("状态：正在处理…");
-            else if (sessionActive && coreReachable)
+            else if (sessionActive && state.CoreReachable)
                 SetStatus("状态：运行中 · " + mixedPort);
             else if (sessionActive)
                 SetStatus("状态：入口待检查 / 暂不可达");
@@ -436,24 +454,24 @@ namespace CodexProxyManager
             startItem.Text = sessionActive ? "代理运行中" : readiness.ActionText;
             startItem.Enabled = !busy && !sessionActive && readiness.Kind != LaunchReadinessKind.Checking;
             stopItem.Enabled = !busy && (sessionActive || File.Exists(statePath));
-            if (sessionActive && autoFailover && !busy && ++healthCheckTicks >= 30)
-            {
-                healthCheckTicks = 0;
+            if (state.ShouldTriggerHealthCheck(autoFailover))
                 BeginAutoHealthCheck();
-            }
             UpdateDashboard();
         }
 
         private void RefreshReadiness()
         {
             if (busy || sessionActive || allowExit) return;
-            int revision = sessionRevision;
-            if (readinessRevision != revision)
+            SessionCoordinator state = EnsureCoordinator();
+            int revision = Volatile.Read(ref sessionRevision);
+            DateTime now = DateTime.UtcNow;
+            bool revisionChanged;
+            if (!state.NeedsReadinessCheck(revision, now, out revisionChanged)) return;
+            if (revisionChanged)
             {
                 readiness = LaunchReadiness.Checking();
                 host.SetReadiness(readiness);
             }
-            if (readinessRevision == revision && DateTime.UtcNow < nextReadinessCheck) return;
             // Capture the selected application and file paths before leaving the UI thread.
             var app = new ManagedApplication { Id = targetApplication.Id, Name = targetApplication.Name,
                 Executable = targetApplication.Executable, LaunchMode = targetApplication.LaunchMode,
@@ -465,13 +483,12 @@ namespace CodexProxyManager
                 {
                     Ui(delegate
                     {
-                        if (host.IsDisposed || !LaunchReadinessPoller.CanApply(revision, sessionRevision, sessionActive, busy, allowExit)) return;
+                        if (host.IsDisposed || !LaunchReadinessPoller.CanApply(revision, Volatile.Read(ref sessionRevision), sessionActive, busy, allowExit)) return;
                         readiness = result;
-                        readinessRevision = revision;
-                        nextReadinessCheck = DateTime.UtcNow.AddSeconds(5);
+                        state.RecordReadinessApplied(revision, DateTime.UtcNow, 5);
                         host.SetReadiness(result);
                     });
-                })) nextReadinessCheck = DateTime.UtcNow.AddSeconds(5);
+                })) state.ScheduleNextReadinessCheck(now, 5);
         }
 
         private void SetStatus(string text)
@@ -482,24 +499,25 @@ namespace CodexProxyManager
 
         private void UpdateDashboard()
         {
+            TrafficMeter meter = EnsureTrafficMeter();
+            SessionCoordinator state = EnsureCoordinator();
             if (!sessionActive)
             {
-                previousTrafficSample = DateTime.MinValue;
+                meter.Reset();
                 previousDownloadTotal = 0;
-                previousUploadTotal = 0;
                 host.UpdateStatus(false, busy ? "正在处理" : "已停止", "—", 0, 0, 0, 0, 0);
                 return;
             }
             if (busy)
             {
                 host.UpdateStatus(true, "正在处理", currentNodeName, 0, 0,
-                    previousDownloadTotal, previousUploadTotal, 0);
+                    meter.PreviousDownloadTotal, meter.PreviousUploadTotal, 0);
                 return;
             }
 
             if (dashboardPoller.IsPending) return;
-            int revision = sessionRevision;
-            bool refreshNodes = currentNodes.Count == 0 || ++dashboardTicks % 5 == 0;
+            int revision = Volatile.Read(ref sessionRevision);
+            bool refreshNodes = state.ShouldRefreshCatalog(currentNodes.Count);
             dashboardPoller.Begin(mixedPort, nodeService, refreshNodes, delegate(DashboardSnapshot result)
             {
                 bool reachable = result.Reachable;
@@ -509,8 +527,8 @@ namespace CodexProxyManager
                 Ui(delegate
                 {
                     // A slow old response must not repopulate a stopped/switched session.
-                    if (!sessionActive || busy || sessionRevision != revision) return;
-                    coreReachable = reachable;
+                    if (!sessionActive || busy || Volatile.Read(ref sessionRevision) != revision) return;
+                    state.CoreReachable = reachable;
                     if (catalog != null)
                     {
                         proxyGroupName = catalog.Group; currentNodeName = catalog.Current; currentNodes = catalog.Nodes;
@@ -518,19 +536,16 @@ namespace CodexProxyManager
                     }
                     if (traffic == null)
                     {
-                        previousTrafficSample = DateTime.MinValue;
+                        meter.ClearSampleTimestamp();
                         host.UpdateStatus(true, reachable ? "控制接口暂不可用" : "代理入口不可达", currentNodeName,
-                            0, 0, previousDownloadTotal, previousUploadTotal, 0);
+                            0, 0, meter.PreviousDownloadTotal, meter.PreviousUploadTotal, 0);
                         return;
                     }
-                    DateTime now = DateTime.UtcNow;
-                    double seconds = Math.Max(0.2, (now - previousTrafficSample).TotalSeconds);
-                    double down = previousTrafficSample == DateTime.MinValue ? 0 : Math.Max(0, traffic.DownloadTotal - previousDownloadTotal) / seconds;
-                    double up = previousTrafficSample == DateTime.MinValue ? 0 : Math.Max(0, traffic.UploadTotal - previousUploadTotal) / seconds;
-                    previousTrafficSample = now;
-                    previousDownloadTotal = traffic.DownloadTotal; previousUploadTotal = traffic.UploadTotal;
+                    TrafficRates rates = meter.Record(traffic, DateTime.UtcNow);
+                    previousDownloadTotal = rates.DownloadTotal;
                     host.UpdateStatus(true, result.ReadFailed ? "节点信息待更新" : "入口可用", currentNodeName,
-                        down, up, traffic.DownloadTotal, traffic.UploadTotal, traffic.Connections);
+                        rates.DownloadBytesPerSecond, rates.UploadBytesPerSecond,
+                        rates.DownloadTotal, rates.UploadTotal, traffic.Connections);
                 });
             });
         }
@@ -545,9 +560,9 @@ namespace CodexProxyManager
 
         private void BeginLatencyTest()
         {
-            if (busy || !sessionActive) return;
-            busy = true;
-            Interlocked.Increment(ref sessionRevision);
+            int opRev;
+            if (!EnsureCoordinator().TryBeginOperation(true, false, out opRev)) return;
+            SyncProjectedState();
             host.SetBusy(true, "正在并行测试所有节点延迟…");
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -564,7 +579,8 @@ namespace CodexProxyManager
                 }
                 finally
                 {
-                    busy = false;
+                    EnsureCoordinator().EndOperation();
+                    SyncProjectedState();
                     Ui(delegate { host.SetBusy(false, "节点延迟测试完成。"); });
                 }
             });
@@ -572,9 +588,9 @@ namespace CodexProxyManager
 
         private void BeginFastestSelection(bool automatic)
         {
-            if (busy || !sessionActive) return;
-            busy = true;
-            Interlocked.Increment(ref sessionRevision);
+            int opRev;
+            if (!EnsureCoordinator().TryBeginOperation(true, false, out opRev)) return;
+            SyncProjectedState();
             host.SetBusy(true, automatic ? "正在自动选择可用节点…" : "正在测速并选择最低延迟节点…");
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -607,7 +623,8 @@ namespace CodexProxyManager
                 }
                 finally
                 {
-                    busy = false;
+                    EnsureCoordinator().EndOperation();
+                    SyncProjectedState();
                     Ui(delegate { host.SetBusy(false, ""); });
                 }
             });
@@ -621,9 +638,10 @@ namespace CodexProxyManager
 
         private void BeginNodeSwitch(string nodeName)
         {
-            if (busy || !sessionActive || String.IsNullOrWhiteSpace(nodeName)) return;
-            busy = true;
-            Interlocked.Increment(ref sessionRevision);
+            if (String.IsNullOrWhiteSpace(nodeName)) return;
+            int opRev;
+            if (!EnsureCoordinator().TryBeginOperation(true, false, out opRev)) return;
+            SyncProjectedState();
             host.SetBusy(true, "正在切换到 " + nodeName + "…");
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -641,7 +659,8 @@ namespace CodexProxyManager
                 }
                 finally
                 {
-                    busy = false;
+                    EnsureCoordinator().EndOperation();
+                    SyncProjectedState();
                     Ui(delegate { host.SetBusy(false, ""); });
                 }
             });
@@ -661,9 +680,9 @@ namespace CodexProxyManager
 
         private void BeginProviderRefresh()
         {
-            if (busy || !sessionActive) return;
-            busy = true;
-            Interlocked.Increment(ref sessionRevision);
+            int opRev;
+            if (!EnsureCoordinator().TryBeginOperation(true, false, out opRev)) return;
+            SyncProjectedState();
             host.SetBusy(true, "正在刷新远程订阅…");
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -687,7 +706,8 @@ namespace CodexProxyManager
                 }
                 finally
                 {
-                    busy = false;
+                    EnsureCoordinator().EndOperation();
+                    SyncProjectedState();
                     Ui(delegate { host.SetBusy(false, ""); });
                 }
             });
@@ -695,15 +715,16 @@ namespace CodexProxyManager
 
         private void BeginAutoHealthCheck()
         {
+            SessionCoordinator state = EnsureCoordinator();
             if (!autoFailover || !sessionActive || busy || String.IsNullOrWhiteSpace(currentNodeName)) return;
-            if (Interlocked.CompareExchange(ref healthCheckRunning, 1, 0) != 0) return;
-            int revision = sessionRevision;
+            if (!state.TryEnterHealthCheck()) return;
+            int revision = Volatile.Read(ref sessionRevision);
             NodeControlService checkedService = nodeService;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
                 {
-                    if (checkedService.TryAutoFailover(delegate { return sessionActive && !busy && sessionRevision == revision; }))
+                    if (checkedService.TryAutoFailover(delegate { return sessionActive && !busy && Volatile.Read(ref sessionRevision) == revision; }))
                     { Program.AppendLog(managerLog, "Auto failover completed."); Notify("连续三次探测失败，已在当前选择组内切换可用线路。", ToolTipIcon.Info); }
                 }
                 catch
@@ -712,7 +733,7 @@ namespace CodexProxyManager
                 }
                 finally
                 {
-                    Interlocked.Exchange(ref healthCheckRunning, 0);
+                    state.ExitHealthCheck();
                 }
             });
         }
@@ -760,8 +781,9 @@ namespace CodexProxyManager
                 return;
             }
 
-            busy = true;
-            Interlocked.Increment(ref sessionRevision);
+            int opRev;
+            if (!EnsureCoordinator().TryBeginOperation(false, true, out opRev)) return;
+            SyncProjectedState();
             host.SetBusy(true, "正在管理代理档案…");
             try
             {
@@ -803,8 +825,32 @@ namespace CodexProxyManager
             }
             finally
             {
-                busy = false;
+                EnsureCoordinator().EndOperation();
+                SyncProjectedState();
                 host.SetBusy(false, "");
+            }
+        }
+
+        private void OpenApplicationProcesses()
+        {
+            if (busy || sessionActive || host.ScreenshotPrivacy) return;
+            int opRev;
+            if (!EnsureCoordinator().TryBeginOperation(false, true, out opRev)) return;
+            SyncProjectedState();
+            host.SetBusy(true, "正在检查应用进程…");
+            try
+            {
+                string executable = ApplicationConfiguration.ResolveExecutable(targetApplication);
+                using (var form = new ApplicationProcessesForm(targetApplication.Name, executable, corePath)) form.ShowDialog(host);
+            }
+            catch { ShowError("无法检查应用进程。请确认应用路径和访问权限；未自动结束任何进程。"); }
+            finally
+            {
+                EnsureCoordinator().EndOperation();
+                EnsureCoordinator().InvalidateReadinessSchedule();
+                SyncProjectedState();
+                host.SetBusy(false, "");
+                RefreshReadiness();
             }
         }
 
@@ -816,13 +862,14 @@ namespace CodexProxyManager
                 Notify("代理已经在运行。", ToolTipIcon.Info);
                 return;
             }
-            if (readinessRevision != sessionRevision || readiness.Kind == LaunchReadinessKind.Checking)
+            SessionCoordinator state = EnsureCoordinator();
+            if (state.ReadinessRevision != Volatile.Read(ref sessionRevision) || readiness.Kind == LaunchReadinessKind.Checking)
             { RefreshReadiness(); return; }
             if (readiness.Kind == LaunchReadinessKind.MissingFiles)
             {
                 if (host.ScreenshotPrivacy) { Notify("请关闭截图隐私模式后查看准备说明。", ToolTipIcon.Info); return; }
                 using (var guide = new GettingStartedForm(projectRoot, StartupConfiguration.GetUserDataRoot(), false)) guide.ShowDialog(host);
-                nextReadinessCheck = DateTime.MinValue;
+                state.InvalidateReadinessSchedule();
                 RefreshReadiness();
                 return;
             }
@@ -830,12 +877,13 @@ namespace CodexProxyManager
             {
                 MessageBox.Show(host, readiness.Hint + "\r\n\r\n处理后状态会自动重新检查。只有匹配原端口和隐私启动参数的 Chromium/Electron 应用可不重启恢复；环境变量模式需重新启动应用。",
                     "启动前检查", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                nextReadinessCheck = DateTime.MinValue;
+                state.InvalidateReadinessSchedule();
                 RefreshReadiness();
                 return;
             }
-            busy = true;
-            Interlocked.Increment(ref sessionRevision);
+            int opRev;
+            if (!state.TryBeginStart(out opRev)) return;
+            SyncProjectedState();
             host.SetBusy(true, "正在检查应用并启动专用代理…");
             ThreadPool.QueueUserWorkItem(delegate { StartSessionWorker(); });
         }
@@ -847,7 +895,8 @@ namespace CodexProxyManager
             {
                 bool resumed = sessionService.Start(targetApplication);
                 Ui(delegate { host.RecordEvent(resumed ? SessionEvent.Resumed : SessionEvent.Started); });
-                sawCodex = true; noCodexTicks = 0; sessionActive = true; coreReachable = true;
+                EnsureCoordinator().CompleteStartSuccess();
+                SyncProjectedState();
                 startedSuccessfully = true;
                 Notify(resumed ? "代理已恢复，未重启当前应用。应用可能需要重新连接；启动参数效果仍需验证。" :
                     targetApplication.Name + " 专用代理已启动。", ToolTipIcon.Info);
@@ -860,7 +909,11 @@ namespace CodexProxyManager
             }
             finally
             {
-                busy = false;
+                if (!startedSuccessfully)
+                {
+                    EnsureCoordinator().EndOperation();
+                    SyncProjectedState();
+                }
                 Ui(delegate
                 {
                     host.SetBusy(false, "");
@@ -871,9 +924,9 @@ namespace CodexProxyManager
 
         private void BeginStop(bool notify)
         {
-            if (busy) return;
-            busy = true;
-            Interlocked.Increment(ref sessionRevision);
+            int opRev;
+            if (!EnsureCoordinator().TryBeginStop(out opRev)) return;
+            SyncProjectedState();
             host.SetBusy(true, "正在停止 Codex 专用代理…");
             ThreadPool.QueueUserWorkItem(delegate
             {
@@ -889,7 +942,8 @@ namespace CodexProxyManager
                 }
                 finally
                 {
-                    busy = false;
+                    EnsureCoordinator().EndOperation();
+                    SyncProjectedState();
                     Ui(delegate { host.SetBusy(false, ""); });
                 }
             });
@@ -907,19 +961,17 @@ namespace CodexProxyManager
         private void EndSessionCore()
         {
             bool wasActive = sessionActive;
-            Interlocked.Increment(ref sessionRevision);
-            coreReachable = false;
+            SessionCoordinator state = EnsureCoordinator();
+            state.IncrementRevision();
+            SyncProjectedState();
+            state.CoreReachable = false;
             if (sessionService != null) sessionService.Stop();
-            sessionActive = false;
+            state.MarkStopped();
+            SyncProjectedState();
             if (wasActive) Ui(delegate { host.RecordEvent(SessionEvent.Stopped); });
-            sawCodex = false;
-            noCodexTicks = 0;
-            dashboardTicks = 0;
-            healthCheckTicks = 0;
             if (nodeService != null) nodeService.Health.Reset();
-            previousTrafficSample = DateTime.MinValue;
+            EnsureTrafficMeter().Reset();
             previousDownloadTotal = 0;
-            previousUploadTotal = 0;
             proxyGroupName = null;
             currentNodeName = null;
             currentNodes = new List<NodeInfo>();
@@ -979,15 +1031,17 @@ namespace CodexProxyManager
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            busy = true;
-            Interlocked.Increment(ref sessionRevision);
+            int opRev;
+            if (!EnsureCoordinator().TryBeginExit(out opRev)) return;
+            SyncProjectedState();
             host.SetBusy(true, "正在停止专用核心并安全退出…");
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try { EndSessionCore(); }
                 catch
                 {
-                    busy = false;
+                    EnsureCoordinator().AbortExit();
+                    SyncProjectedState();
                     ShowError("退出清理未完成，请检查连接诊断后重试。目标应用未被关闭。");
                     Ui(delegate { host.SetBusy(false, ""); });
                     return;

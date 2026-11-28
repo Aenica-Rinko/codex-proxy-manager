@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Rinko
+// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -28,51 +30,111 @@ namespace CodexProxyManager
     internal sealed class GettingStartedForm : Form
     {
         private readonly TextBox instructions;
-        private readonly Button proceed;
+        private readonly UiButton proceed;
+        private readonly Label checkBanner;
+        private readonly UiCardPanel checkCard;
         private readonly string root, userRoot;
+        private readonly ThemePalette palette = UiTheme.Current;
+
         internal GettingStartedForm(string root, string userRoot, bool setup)
         {
             this.root = root;
             this.userRoot = userRoot;
             Text = "开始使用 · " + AppInfo.DisplayVersion;
-            Size = new Size(850, 680);
+            Size = new Size(860, 700);
             MinimumSize = new Size(720, 580);
             StartPosition = FormStartPosition.CenterParent;
-            Font = new Font("Segoe UI", 10F);
-            BackColor = Color.FromArgb(13, 17, 23);
-            ForeColor = Color.FromArgb(230, 237, 243);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22), ColumnCount = 1, RowCount = 3 };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+            UiTheme.StyleForm(this, palette.IsLight);
+            DoubleBuffered = true;
+
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(24, 20, 24, 18), ColumnCount = 1, RowCount = 4 };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
             Controls.Add(layout);
-            layout.Controls.Add(new Label { Text = "开始使用 " + AppInfo.DisplayVersion, Dock = DockStyle.Fill,
-                Font = new Font(Font.FontFamily, 22F) }, 0, 0);
-            instructions = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical,
-                BackColor = Color.FromArgb(22, 27, 34), ForeColor = ForeColor, AccessibleName = "安装检查与使用步骤" };
-            layout.Controls.Add(instructions, 0, 1);
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0, 8, 0, 0) };
-            var recheck = MakeButton("重新检查");
+
+            layout.Controls.Add(new Label
+            {
+                Text = "开始使用 " + AppInfo.DisplayVersion,
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont(19F),
+                ForeColor = palette.TextPrimary,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+
+            checkCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(16, 10, 16, 10), Margin = new Padding(0, 4, 0, 10), CornerRadius = 10 };
+            checkCard.ApplyTheme(palette);
+            checkBanner = new Label
+            {
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                ForeColor = palette.TextPrimary,
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            checkCard.Controls.Add(checkBanner);
+            layout.Controls.Add(checkCard, 0, 1);
+
+            var contentCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0, 0, 0, 10) };
+            contentCard.ApplyTheme(palette);
+            instructions = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                Dock = DockStyle.Fill,
+                ScrollBars = ScrollBars.Vertical,
+                BackColor = palette.Surface,
+                ForeColor = palette.TextSecondary,
+                BorderStyle = BorderStyle.None,
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
+                AccessibleName = "安装检查与使用步骤"
+            };
+            contentCard.Controls.Add(instructions);
+            layout.Controls.Add(contentCard, 0, 2);
+
+            var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0, 6, 0, 0) };
+            var recheck = MakeButton("重新检查", UiButtonRole.Secondary);
             recheck.Click += delegate { RefreshCheck(); };
-            proceed = MakeButton("继续配置");
+            proceed = MakeButton("继续配置", UiButtonRole.Primary);
             proceed.Visible = setup;
             proceed.Click += delegate { RefreshCheck(); if (proceed.Enabled) { DialogResult = DialogResult.OK; Close(); } };
-            var close = MakeButton("关闭");
+            var close = MakeButton("关闭", UiButtonRole.Secondary);
+            close.Width = 104;
             close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             buttons.Controls.AddRange(new Control[] { recheck, proceed, close });
-            layout.Controls.Add(buttons, 0, 2);
+            layout.Controls.Add(buttons, 0, 3);
+            CancelButton = close;
+
             RefreshCheck();
             Shown += delegate { instructions.Select(0, 0); recheck.Focus(); };
         }
-        private Button MakeButton(string text)
+
+        private UiButton MakeButton(string text, UiButtonRole role)
         {
-            return new Button { Text = text, Width = 150, Height = 34, FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(31, 111, 235), ForeColor = Color.White };
+            var button = new UiButton
+            {
+                Text = text,
+                Width = 144,
+                Height = 36,
+                Role = role,
+                Margin = new Padding(0, 0, 10, 0)
+            };
+            button.ApplyTheme(palette);
+            return button;
         }
+
         private void RefreshCheck()
         {
             var missing = InstallationCheck.Missing(root, userRoot);
             proceed.Enabled = missing.Count == 0;
+            checkCard.AccentStrip = missing.Count == 0 ? palette.Success : palette.Warning;
+            checkCard.Invalidate();
+            checkBanner.ForeColor = missing.Count == 0 ? palette.Success : palette.Warning;
+            checkBanner.Text = missing.Count == 0
+                ? "✓ 组件检查通过：核心与规则库均已就绪（仅检查存在且非空）"
+                : "! 待补齐运行文件：缺少 " + String.Join("、", missing.ToArray());
+
             var text = new StringBuilder();
             text.AppendLine("安装检查（只读，不下载、不启动代理、不改设置）");
             text.AppendLine(missing.Count == 0 ? "[通过] 必需文件已找到；仍需配置有效节点。" : "[待补齐] 以下文件缺失或为空：");
@@ -100,7 +162,7 @@ namespace CodexProxyManager
             text.AppendLine("配置、订阅和收藏保存在 %LOCALAPPDATA%\\CodexProxyManager，不应上传到 GitHub。");
             text.AppendLine("作者：Rinko。许可证：GNU GPL 第 3 版（GPL-3.0-only），详见程序目录 LICENSE。");
             text.AppendLine("本程序不提供任何担保；允许依 GPL 再分发和修改，对应源码及构建脚本随包提供。");
-            text.AppendLine("干净 Windows/DPI/共存验收尚未全部完成，不保证全面兼容或零泄漏。");
+            text.AppendLine("独立干净 Windows、多屏 DPI 与公网防泄漏认证仍未全部完成，不保证全面兼容或零泄漏。");
             instructions.Text = text.ToString();
             instructions.Select(0, 0);
             instructions.ScrollToCaret();

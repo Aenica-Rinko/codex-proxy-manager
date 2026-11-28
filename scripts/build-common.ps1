@@ -1,8 +1,8 @@
 $ManagerSourceFiles = @(
-    'AppInfo.cs','GettingStartedForm.cs','ControllerProbe.cs','NodeCatalog.cs','OpenSourceFoundation.cs',
+    'AppInfo.cs','UiTheme.cs','GettingStartedForm.cs','ControllerProbe.cs','NodeCatalog.cs','OpenSourceFoundation.cs',
     'ProfileManager.cs','LocalFileImport.cs','ImportPreviewForm.cs','ImportedTopology.cs','ProcessProxyLauncher.cs','RunningApplication.cs','LaunchReadiness.cs','ApplicationConfiguration.cs','PrivacyProtection.cs',
-    'ApplicationManagerForm.cs','UiButton.cs','DesktopExperience.cs','DashboardForm.cs','PrivacyLog.cs','PrivacyCenterForm.cs','BrowserPrivacyProbe.cs',
-    'Diagnostics.cs','DiagnosticsForm.cs','NodeControlService.cs','StrategyGroups.cs','StrategyGroupsForm.cs','DashboardPoller.cs','ProxySessionService.cs','RecoveryWatchdog.cs','CodexProxyManager.cs'
+    'ApplicationManagerForm.cs','ApplicationProcesses.cs','ApplicationProcessesForm.cs','UiButton.cs','DesktopExperience.cs','DashboardForm.cs','PrivacyLog.cs','PrivacyCenterForm.cs','BrowserPrivacyProbe.cs',
+    'Diagnostics.cs','DiagnosticsForm.cs','NodeControlService.cs','StrategyGroups.cs','StrategyGroupsForm.cs','DashboardPoller.cs','ProxySessionService.cs','RecoveryWatchdog.cs','SessionCoordinator.cs','CodexProxyManager.cs'
 )
 $ManagerSourceFiles = @($ManagerSourceFiles | ForEach-Object { 'src/CodexProxyManager/' + $_ })
 $ManagerTestFiles = @(
@@ -18,7 +18,7 @@ $ManagerDocs = @('QUICKSTART.md','USER_GUIDE.md','DEVELOPMENT.md','PRIVACY.md','
 $ManagerTools = @('tools/Restore Codex Network.cmd','tools/restore_codex_network.ps1')
 $ManagerDependencyFiles = @('third_party/YamlDotNet/YamlDotNet.dll','third_party/YamlDotNet/LICENSE.txt','third_party/YamlDotNet/README.md')
 $ManagerReleaseSourceFiles = @($ManagerSourceFiles) + @($ManagerTestFiles) + @($ManagerBuildFiles) +
-    @($ManagerDocs) + @($ManagerTools) + @($ManagerDependencyFiles) + @('LICENSE','README.md','.gitignore','examples/config.example.yaml','resources/package-README.md')
+    @($ManagerDocs) + @($ManagerTools) + @($ManagerDependencyFiles) + @('LICENSE','README.md','.gitignore','.gitattributes','examples/config.example.yaml','resources/package-README.md')
 function Get-PackageFileMap {
     $map = [ordered]@{'README.md'='resources/package-README.md'; 'LICENSE'='LICENSE'}
     $map['YamlDotNet.dll'] = 'third_party/YamlDotNet/YamlDotNet.dll'

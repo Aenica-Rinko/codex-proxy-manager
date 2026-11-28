@@ -70,6 +70,51 @@ namespace CodexProxyManager
                 }
             }
             Console.WriteLine("PASS resume launch evidence: flags, privacy, ambiguous launches, live fixture PID unchanged");
+            TestTermination(scratch, fixture);
+        }
+
+        private static void TestTermination(string scratch, string fixture)
+        {
+            string otherDirectory = Path.Combine(scratch, "other-process-location");
+            Directory.CreateDirectory(otherDirectory);
+            string otherPath = Path.Combine(otherDirectory, Path.GetFileName(fixture));
+            File.Copy(fixture, otherPath);
+            var info = new ProcessStartInfo(fixture, "--hold-proxy-fixture") { UseShellExecute = false,
+                CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
+            var otherInfo = new ProcessStartInfo(otherPath, "--hold-proxy-fixture") { UseShellExecute = false,
+                CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
+            using (Process target = Process.Start(info))
+            using (Process other = Process.Start(otherInfo))
+            {
+                try
+                {
+                    var ready = target.StandardOutput.ReadLineAsync();
+                    var otherReady = other.StandardOutput.ReadLineAsync();
+                    Assert(ready.Wait(5000) && ready.Result == "READY" && otherReady.Wait(5000) && otherReady.Result == "READY", "Termination fixtures unavailable");
+                    var scan = ApplicationProcesses.Scan(fixture);
+                    Assert(scan.Processes.Count == 1 && scan.Processes[0].Id == target.Id, "Scan accepted same-name different-path process");
+                    var reviewed = scan.Processes[0];
+                    Assert(!reviewed.HasWindow && !target.HasExited, "Background detection mutated process");
+                    Assert(ApplicationProcesses.Terminate(new ApplicationProcess(target.Id, reviewed.Started + 1, fixture, false), fixture, null)
+                        == TerminationResult.IdentityChanged && !target.HasExited, "Stale process identity killed");
+                    Assert(ApplicationProcesses.Terminate(reviewed, otherPath, null) == TerminationResult.IdentityChanged && !target.HasExited, "Changed target path accepted");
+                    Assert(ApplicationProcesses.Terminate(reviewed, fixture, fixture) == TerminationResult.IdentityChanged && !target.HasExited, "Protected core accepted");
+                    using (Process self = Process.GetCurrentProcess())
+                        Assert(ApplicationProcesses.Terminate(new ApplicationProcess(self.Id, self.StartTime.ToUniversalTime().Ticks,
+                            self.MainModule.FileName, false), self.MainModule.FileName, null) == TerminationResult.IdentityChanged, "Self termination allowed");
+                    Assert(ApplicationProcesses.Terminate(reviewed, fixture, null) == TerminationResult.Ended, "Reviewed fixture not terminated");
+                    Assert(target.WaitForExit(5000) && !other.HasExited, "Wrong process terminated");
+                    Assert(ApplicationProcesses.Scan(fixture).Processes.Count == 0, "Exited target still listed");
+                    var repeated = ApplicationProcesses.Terminate(reviewed, fixture, null);
+                    Assert(repeated == TerminationResult.Gone || repeated == TerminationResult.IdentityChanged, "Repeated termination not safe");
+                }
+                finally
+                {
+                    foreach (Process child in new[] { target, other })
+                        if (!child.HasExited) { child.StandardInput.WriteLine("exit"); if (!child.WaitForExit(5000)) { child.Kill(); child.WaitForExit(5000); } }
+                }
+            }
+            Console.WriteLine("PASS reviewed termination: background detection, exact path, stale identity, protected core/self, confirmed exit, unrelated same-name survivor");
         }
         internal static string FixturePath(string scratch)
         { return Path.Combine(scratch, "RunningFixture-" + Path.GetFileName(scratch) + ".exe"); }

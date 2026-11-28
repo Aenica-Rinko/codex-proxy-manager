@@ -90,6 +90,29 @@ namespace CodexProxyManager
                 }
                 finally { release.Set(); Check(completed.WaitOne(5000), "probe not completed"); }
             }
+            using (var hostPanel = new UiCardPanel { Size = new Size(300, 120) })
+            {
+                hostPanel.ApplyTheme(ThemePalette.Dark);
+                var paintMethod = typeof(Control).GetMethod("OnPaint", BindingFlags.Instance | BindingFlags.NonPublic);
+                foreach (UiButtonRole role in new[] { UiButtonRole.Nav, UiButtonRole.Ghost, UiButtonRole.Secondary, UiButtonRole.Primary })
+                {
+                    using (var btn = new UiButton { Text = "按钮", Size = new Size(140, 36), Role = role })
+                    {
+                        hostPanel.Controls.Add(btn);
+                        btn.ApplyTheme(ThemePalette.Dark);
+                        using (var dirty = new Bitmap(140, 36))
+                        using (var g = Graphics.FromImage(dirty))
+                        {
+                            g.Clear(Color.Magenta);
+                            paintMethod.Invoke(btn, new object[] { new PaintEventArgs(g, new Rectangle(0, 0, 140, 36)) });
+                            Check(dirty.GetPixel(0, 0).ToArgb() != Color.Magenta.ToArgb() &&
+                                  dirty.GetPixel(70, 18).ToArgb() != Color.Magenta.ToArgb(),
+                                "button left stale double-buffer pixels for role " + role);
+                        }
+                        hostPanel.Controls.Remove(btn);
+                    }
+                }
+            }
             using (var form = new DashboardForm())
             {
                 var start = Field<Button>(form, "startButton");
@@ -99,6 +122,7 @@ namespace CodexProxyManager
                 Check(!start.Enabled, "checking enabled start");
                 form.SetReadiness(LaunchReadiness.FromProcess(false, false));
                 Check(start.Enabled && start.Text == "启动应用并连接", "launch button mismatch");
+                Check(Field<Button>(form, "processesButton").Enabled, "stopped process inspection unavailable");
                 form.UpdateNodes(new List<NodeInfo> { new NodeInfo { Name = "示例节点 A", Type = "Socks5", Delay = 28 } }, "");
                 Render(form, "ux-overview-ready");
                 form.ShowNodesPage(true);
@@ -110,23 +134,27 @@ namespace CodexProxyManager
                 Check(search.Text == "示例" && Field<ListView>(form, "nodeList").Items.Count == 1, "navigation lost filter/catalog");
                 Render(form, "ux-nodes-page");
                 form.HandleShortcut(Keys.Control | Keys.T);
-                Check(form.BackColor.ToArgb() == Color.FromArgb(244,246,249).ToArgb(), "light theme not applied");
+                Check(form.BackColor.ToArgb() == ThemePalette.Light.Canvas.ToArgb(), "light theme not applied");
                 form.UpdateStatus(false, "已停止", "—", 0, 0, 0, 0, 0);
                 Render(form, "ux-light-nodes");
                 form.HandleShortcut(Keys.Control | Keys.D1);
                 Check(Field<Label>(form, "pageTitle").Text == "连接概览", "overview keyboard shortcut");
                 Render(form, "ux-light-overview");
                 form.SetLightTheme(false);
-                Check(form.BackColor.ToArgb() == Color.FromArgb(13,17,23).ToArgb(), "dark theme restore");
+                Check(form.BackColor.ToArgb() == ThemePalette.Dark.Canvas.ToArgb(), "dark theme restore");
                 form.HandleShortcut(Keys.Control | Keys.F);
                 Check(Field<Label>(form, "pageTitle").Text == "节点与策略", "search shortcut navigation");
                 Check(!Field<Button>(form, "groupsButton").Enabled, "stopped group action enabled");
                 form.UpdateStatus(true, "入口可用", "示例节点 A", 0, 0, 0, 0, 0);
                 Check(Field<Button>(form, "groupsButton").Enabled, "active group action disabled");
+                Check(!Field<Button>(form, "processesButton").Enabled, "active session allows termination entry");
                 form.SetScreenshotPrivacy(true);
                 Check(!Field<Button>(form, "groupsButton").Enabled && Field<Label>(form, "profileSummary").Text.Contains("已隐藏"), "new surfaces leaked private state");
                 form.SetScreenshotPrivacy(false);
                 form.UpdateStatus(false, "已停止", "—", 0, 0, 0, 0, 0);
+                form.SetScreenshotPrivacy(true);
+                Check(!Field<Button>(form, "processesButton").Enabled, "screenshot mode allows process details");
+                form.SetScreenshotPrivacy(false);
                 form.ShowNodesPage(false);
                 form.SetReadiness(LaunchReadiness.FromProcess(true, true));
                 Check(start.Text == "恢复代理", "resume action missing");
@@ -135,6 +163,7 @@ namespace CodexProxyManager
                 form.ClientSize = new Size(1020, 720);
                 Render(form, "ux-overview-blocked");
                 form.SetBusy(true, "处理测试"); Check(!start.Enabled && !stop.Enabled, "busy action enabled");
+                Check(!Field<Button>(form, "processesButton").Enabled, "busy process entry enabled");
                 form.SetBusy(false, "");
                 form.UpdateStatus(true, "入口可用", "示例节点 A", 0, 0, 0, 0, 0);
                 Check(!start.Enabled && stop.Enabled && Field<Label>(form, "readinessValue").Text.Contains("未检测"), "active claims or controls wrong");
@@ -148,6 +177,22 @@ namespace CodexProxyManager
                 scaled.SetReadiness(LaunchReadiness.FromProcess(false, false));
                 Render(scaled, "ux-scaled-overview");
             }
+            using (var processForm = new ApplicationProcessesForm("示例应用", Path.Combine(scratch, "missing-process.exe"), null))
+            {
+                Check(!Field<Button>(processForm, "end").Enabled, "termination enabled without reviewed snapshot");
+                Check(processForm.BackColor.ToArgb() == ThemePalette.Dark.Canvas.ToArgb(), "process dialog ignored current theme");
+                Render(processForm, "ux-application-processes");
+            }
+            UiTheme.IsLight = true;
+            try
+            {
+                using (var processLight = new ApplicationProcessesForm("示例应用", Path.Combine(scratch, "missing-process.exe"), null))
+                {
+                    Check(processLight.BackColor.ToArgb() == ThemePalette.Light.Canvas.ToArgb(), "process dialog ignored light theme");
+                    Render(processLight, "ux-application-processes-light");
+                }
+            }
+            finally { UiTheme.IsLight = false; }
             string source = Path.Combine(scratch, "preview.yaml");
             string user = Path.Combine(scratch, "preview-user");
             string snapshot = StrategyTests.Nodes + StrategyTests.Groups + "secret: fixture-secret-value\ntun: {enable: true}\nrules: ['MATCH,DIRECT']\n";

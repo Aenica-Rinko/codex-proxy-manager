@@ -97,7 +97,39 @@ namespace CodexProxyManager
                 session.Stop(); session.Stop();
                 Check(!session.CoreAlive && RecoveryWatchdog.OwnsSession(Program.ReadState(state), existing), "Idle service erased state it did not create");
             }
-            Console.WriteLine("PASS services: selector policy, snapshot isolation, split-controller writes, failover boundary, single-flight polling and session ownership");
+            var coordinator = new SessionCoordinator();
+            int opRev;
+            Check(coordinator.Phase == SessionPhase.Idle && !coordinator.IsActive && !coordinator.IsBusy, "initial coordinator phase");
+            Check(!coordinator.TryBeginOperation(true, false, out opRev), "active-only operation allowed while idle");
+            Check(coordinator.TryBeginStart(out opRev) && coordinator.Phase == SessionPhase.Starting && coordinator.IsBusy && opRev == 1, "start transition");
+            Check(!coordinator.TryBeginStop(out opRev), "overlapping stop allowed while starting");
+            coordinator.CompleteStartSuccess();
+            Check(coordinator.IsActive && !coordinator.IsBusy && coordinator.CoreReachable, "start completion");
+            for (int i = 0; i < SessionCoordinator.MissingTargetAutoStopTicks - 1; i++)
+                Check(!coordinator.RecordTargetPresence(false), "premature auto stop");
+            Check(coordinator.RecordTargetPresence(true) == false, "target presence did not reset counter");
+            for (int i = 0; i < SessionCoordinator.MissingTargetAutoStopTicks - 1; i++)
+                Check(!coordinator.RecordTargetPresence(false), "auto stop counter did not restart");
+            Check(coordinator.RecordTargetPresence(false), "missing target did not trigger auto stop");
+            Check(coordinator.TryEnterHealthCheck() && !coordinator.TryEnterHealthCheck(), "overlapping health check allowed");
+            coordinator.ExitHealthCheck();
+            Check(coordinator.TryEnterHealthCheck(), "health check lock not released");
+            coordinator.ExitHealthCheck();
+            Check(coordinator.TryBeginStop(out opRev) && coordinator.Phase == SessionPhase.Stopping && coordinator.IsBusy, "stop transition");
+            coordinator.MarkStopped();
+            coordinator.EndOperation();
+            Check(coordinator.Phase == SessionPhase.Idle && !coordinator.IsActive && !coordinator.IsBusy && !coordinator.CoreReachable, "stopped state");
+
+            var meter = new TrafficMeter();
+            DateTime t0 = new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);
+            var firstRate = meter.Record(new TrafficSnapshot { DownloadTotal = 1000, UploadTotal = 500 }, t0);
+            Check(firstRate.DownloadBytesPerSecond == 0 && firstRate.UploadBytesPerSecond == 0 && meter.PreviousDownloadTotal == 1000, "first sample should not spike");
+            var secondRate = meter.Record(new TrafficSnapshot { DownloadTotal = 3000, UploadTotal = 1500 }, t0.AddSeconds(2));
+            Check(Math.Abs(secondRate.DownloadBytesPerSecond - 1000) < 0.01 && Math.Abs(secondRate.UploadBytesPerSecond - 500) < 0.01, "rate computation wrong");
+            meter.Reset();
+            Check(meter.PreviousDownloadTotal == 0 && meter.PreviousUploadTotal == 0, "meter reset failed");
+
+            Console.WriteLine("PASS services: selector policy, snapshot isolation, split-controller writes, failover boundary, single-flight polling, session coordinator, traffic meter and session ownership");
         }
     }
 }

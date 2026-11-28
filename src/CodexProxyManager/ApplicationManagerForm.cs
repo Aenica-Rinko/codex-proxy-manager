@@ -1,3 +1,5 @@
+// Copyright (c) 2026 Rinko
+// SPDX-License-Identifier: GPL-3.0-only
 using System;
 using System.Drawing;
 using System.IO;
@@ -12,14 +14,15 @@ namespace CodexProxyManager
         private readonly ListBox apps = new ListBox();
         private readonly TextBox nameBox = new TextBox();
         private readonly TextBox executableBox = new TextBox();
-        private readonly ComboBox modeBox = new ComboBox();
-        private readonly ComboBox profileBox = new ComboBox();
-        private readonly Button browseButton;
+        private readonly UiComboBox modeBox = new UiComboBox();
+        private readonly UiComboBox profileBox = new UiComboBox();
+        private readonly UiButton browseButton;
         private readonly Label status;
         private readonly CheckBox webRtcBox = new CheckBox();
         private readonly CheckBox dnsBox = new CheckBox();
         private readonly CheckBox quicBox = new CheckBox();
         private readonly Label privacyStatus;
+        private readonly ThemePalette palette = UiTheme.Current;
         private bool changed;
 
         internal ApplicationManagerForm(string userRoot)
@@ -27,30 +30,117 @@ namespace CodexProxyManager
             settingsPath = Path.Combine(userRoot, "settings.json");
             settings = StartupConfiguration.ReadSettings(settingsPath);
             Text = "应用管理 · " + AppInfo.DisplayVersion;
-            ClientSize = new Size(860, 682);
-            Font = new Font("Segoe UI", 10F);
-            BackColor = Color.FromArgb(13, 17, 23);
-            ForeColor = Color.FromArgb(230, 237, 243);
-            FormBorderStyle = FormBorderStyle.FixedDialog;
+            ClientSize = new Size(920, 690);
+            MinimumSize = new Size(840, 650);
+            UiTheme.StyleForm(this, palette.IsLight);
+            DoubleBuffered = true;
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
-            LabelAt("选择应用，绑定它使用的代理档案", 22, 16, 800, 38, 19);
-            LabelAt("每次运行一个应用会话；Windows 系统代理保持原样。", 24, 59, 800, 28, 10);
-            apps.SetBounds(24, 105, 235, 463);
-            apps.BackColor = Color.FromArgb(22, 27, 34);
-            apps.ForeColor = ForeColor;
+
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(24, 20, 24, 16),
+                ColumnCount = 1,
+                RowCount = 3
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 68));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            Controls.Add(root);
+
+            var header = new Panel { Dock = DockStyle.Fill };
+            header.Controls.Add(new Label
+            {
+                Text = "应用管理与代理绑定",
+                AutoSize = true,
+                Font = UiTheme.HeadingFont(18F),
+                ForeColor = palette.TextPrimary
+            });
+            header.Controls.Add(new Label
+            {
+                Text = "选择兼容应用并绑定独立代理档案；每次运行一个应用会话，Windows 系统代理保持原样。",
+                AutoSize = true,
+                Location = new Point(2, 40),
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
+                ForeColor = palette.TextSecondary
+            });
+            root.Controls.Add(header, 0, 0);
+
+            var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 6, 0, 6) };
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 268));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.Controls.Add(body, 0, 1);
+
+            // Left Bento card: Application list
+            var leftCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(16, 14, 16, 14), Margin = new Padding(0, 0, 12, 0) };
+            leftCard.ApplyTheme(palette);
+            var leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            leftLayout.Controls.Add(new Label
+            {
+                Text = "已配置应用",
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont(11F),
+                ForeColor = palette.TextPrimary
+            }, 0, 0);
+
+            apps.Dock = DockStyle.Fill;
+            apps.BackColor = palette.SurfaceInput;
+            apps.ForeColor = palette.TextPrimary;
+            apps.BorderStyle = BorderStyle.FixedSingle;
             apps.IntegralHeight = false;
-            Controls.Add(apps);
-            Button newButton = ButtonAt("添加应用", 24, 604, 110);
-            Button deleteButton = ButtonAt("移除应用", 149, 604, 110);
+            apps.ItemHeight = 26;
+            apps.Margin = new Padding(0, 6, 0, 10);
+            leftLayout.Controls.Add(apps, 0, 1);
+
+            var leftActions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+            leftActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            leftActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            var newButton = MakeButton("添加应用", UiButtonRole.Secondary);
+            newButton.Dock = DockStyle.Fill;
+            newButton.Margin = new Padding(0, 4, 4, 4);
+            var deleteButton = MakeButton("移除应用", UiButtonRole.Danger);
+            deleteButton.Dock = DockStyle.Fill;
+            deleteButton.Margin = new Padding(4, 4, 0, 4);
             newButton.Click += delegate { apps.ClearSelected(); LoadSelection(); nameBox.Focus(); };
             deleteButton.Click += DeleteSelection;
-            LabelAt("应用名称", 284, 106, 100, 27, 10);
-            TextAt(nameBox, 390, 103, 438);
-            LabelAt("程序路径", 284, 157, 100, 27, 10);
-            TextAt(executableBox, 390, 153, 342);
-            browseButton = ButtonAt("浏览…", 742, 151, 86);
+            leftActions.Controls.Add(newButton, 0, 0);
+            leftActions.Controls.Add(deleteButton, 1, 0);
+            leftLayout.Controls.Add(leftActions, 0, 2);
+            leftCard.Controls.Add(leftLayout);
+            body.Controls.Add(leftCard, 0, 0);
+
+            // Right Bento card: Form fields + Privacy options + Actions
+            var rightCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0) };
+            rightCard.ApplyTheme(palette);
+            var rightLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 186));
+            rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 134));
+            rightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+
+            var fields = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, Margin = new Padding(0) };
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 96));
+            for (int i = 0; i < 4; i++) fields.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+
+            fields.Controls.Add(FieldCaption("应用名称"), 0, 0);
+            StyleInput(nameBox);
+            fields.Controls.Add(nameBox, 1, 0);
+            fields.SetColumnSpan(nameBox, 2);
+
+            fields.Controls.Add(FieldCaption("程序路径"), 0, 1);
+            StyleInput(executableBox);
+            fields.Controls.Add(executableBox, 1, 1);
+            browseButton = MakeButton("浏览…", UiButtonRole.Secondary);
+            browseButton.Dock = DockStyle.Top;
+            browseButton.Height = 32;
+            browseButton.Margin = new Padding(8, 4, 0, 0);
             browseButton.Click += delegate
             {
                 using (var picker = new OpenFileDialog { Filter = "应用程序 (*.exe)|*.exe", CheckFileExists = true })
@@ -60,27 +150,95 @@ namespace CodexProxyManager
                         if (String.IsNullOrWhiteSpace(nameBox.Text)) nameBox.Text = Path.GetFileNameWithoutExtension(picker.FileName);
                     }
             };
-            LabelAt("启动方式", 284, 207, 100, 27, 10);
-            ComboAt(modeBox, 390, 203, 438);
+            fields.Controls.Add(browseButton, 2, 1);
+
+            fields.Controls.Add(FieldCaption("启动方式"), 0, 2);
+            modeBox.Dock = DockStyle.Top;
+            modeBox.Margin = new Padding(0, 4, 0, 0);
+            modeBox.ApplyTheme(palette);
             modeBox.Items.AddRange(new object[] { "Chromium / Electron 应用", "环境变量（应用需自行支持）" });
-            LabelAt("代理档案", 284, 257, 100, 27, 10);
-            ComboAt(profileBox, 390, 253, 438);
+            fields.Controls.Add(modeBox, 1, 2);
+            fields.SetColumnSpan(modeBox, 2);
+
+            fields.Controls.Add(FieldCaption("代理档案"), 0, 3);
+            profileBox.Dock = DockStyle.Top;
+            profileBox.Margin = new Padding(0, 4, 0, 0);
+            profileBox.ApplyTheme(palette);
             profileBox.Items.Add(new ProfileChoice { Name = "跟随当前代理档案" });
             foreach (ProxyProfileDefinition profile in settings.Profiles)
                 profileBox.Items.Add(new ProfileChoice { Id = profile.Id, Name = profile.Name });
-            LabelAt("隐私保护 · 仅对支持相应参数的应用生效", 284, 304, 544, 28, 10);
-            CheckAt(webRtcBox, "请求限制 WebRTC 非代理 UDP（默认开启）", 338);
-            CheckAt(dnsBox, "限制浏览器本机 DNS 解析（可选）", 370);
-            CheckAt(quicBox, "关闭 QUIC / HTTP3（可选）", 402);
-            privacyStatus = LabelAt("", 284, 440, 544, 76, 9);
-            LabelAt("WebRTC 限制可能影响语音/视频。DNS 限制可能使内网域名和直连功能不可用；核心及其他进程的 DNS 不在保护范围。", 284, 518, 544, 48, 9);
-            LabelAt("修改启动/隐私参数后退出应用，再点“启动 / 恢复”。参数未变的兼容应用可直接恢复；不兼容程序不会自动获得保护。", 284, 568, 544, 34, 9);
-            Button save = ButtonAt("保存并设为当前", 390, 604, 184);
-            save.BackColor = Color.FromArgb(31, 111, 235);
-            save.Click += SaveSelection;
-            Button close = ButtonAt("关闭", 706, 604, 122);
+            fields.Controls.Add(profileBox, 1, 3);
+            fields.SetColumnSpan(profileBox, 2);
+            rightLayout.Controls.Add(fields, 0, 0);
+
+            var privacyGroup = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 4, 0, 4) };
+            privacyGroup.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            privacyGroup.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            privacyGroup.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            privacyGroup.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            privacyGroup.Controls.Add(new Label
+            {
+                Text = "隐私保护 · 仅对支持相应参数的应用生效",
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont(10F),
+                ForeColor = palette.TextPrimary,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+            StyleCheck(webRtcBox, "请求限制 WebRTC 非代理 UDP（默认开启）");
+            StyleCheck(dnsBox, "限制浏览器本机 DNS 解析（可选）");
+            StyleCheck(quicBox, "关闭 QUIC / HTTP3（可选）");
+            privacyGroup.Controls.Add(webRtcBox, 0, 1);
+            privacyGroup.Controls.Add(dnsBox, 0, 2);
+            privacyGroup.Controls.Add(quicBox, 0, 3);
+            rightLayout.Controls.Add(privacyGroup, 0, 1);
+
+            var noteCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(12, 8, 12, 8), Margin = new Padding(0, 4, 0, 8), Elevated = true, CornerRadius = 9 };
+            noteCard.ApplyTheme(palette);
+            var noteLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
+            noteLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 52));
+            noteLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 48));
+            privacyStatus = new Label
+            {
+                Dock = DockStyle.Fill,
+                ForeColor = palette.TextPrimary,
+                Font = UiTheme.BodyFont(8.8F, FontStyle.Regular)
+            };
+            var cautionNote = new Label
+            {
+                Dock = DockStyle.Fill,
+                ForeColor = palette.TextMuted,
+                Font = UiTheme.BodyFont(8.5F, FontStyle.Regular),
+                Text = "WebRTC 限制可能影响语音/视频；DNS 限制可能使内网域名不可用。修改参数后请退出应用再点击“启动 / 恢复”。"
+            };
+            noteLayout.Controls.Add(privacyStatus, 0, 0);
+            noteLayout.Controls.Add(cautionNote, 0, 1);
+            noteCard.Controls.Add(noteLayout);
+            rightLayout.Controls.Add(noteCard, 0, 2);
+
+            var rightActions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 4, 0, 0) };
+            var close = MakeButton("关闭", UiButtonRole.Secondary);
+            close.Width = 104; close.Height = 36; close.Margin = new Padding(8, 0, 0, 0);
             close.Click += delegate { Close(); };
-            status = LabelAt("", 24, 650, 804, 26, 9);
+            var save = MakeButton("保存并设为当前", UiButtonRole.Primary);
+            save.Width = 172; save.Height = 36; save.Margin = new Padding(0);
+            save.Click += SaveSelection;
+            rightActions.Controls.Add(close);
+            rightActions.Controls.Add(save);
+            rightLayout.Controls.Add(rightActions, 0, 3);
+            CancelButton = close;
+
+            rightCard.Controls.Add(rightLayout);
+            body.Controls.Add(rightCard, 1, 0);
+
+            status = new Label
+            {
+                Dock = DockStyle.Fill,
+                ForeColor = palette.TextMuted,
+                Font = UiTheme.BodyFont(9F, FontStyle.Regular),
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            root.Controls.Add(status, 0, 2);
+
             FormClosing += delegate { DialogResult = changed ? DialogResult.OK : DialogResult.Cancel; };
             apps.SelectedIndexChanged += delegate { LoadSelection(); };
             modeBox.SelectedIndexChanged += delegate { UpdatePrivacyStatus(); };
@@ -95,6 +253,40 @@ namespace CodexProxyManager
             internal string Id;
             internal string Name;
             public override string ToString() { return Name; }
+        }
+
+        private Label FieldCaption(string text)
+        {
+            return new Label
+            {
+                Text = text,
+                Dock = DockStyle.Fill,
+                ForeColor = palette.TextSecondary,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+        }
+
+        private void StyleInput(TextBox box)
+        {
+            box.Dock = DockStyle.Top;
+            box.Margin = new Padding(0, 6, 0, 0);
+            box.BackColor = palette.SurfaceInput;
+            box.ForeColor = palette.TextPrimary;
+            box.BorderStyle = BorderStyle.FixedSingle;
+        }
+
+        private void StyleCheck(CheckBox box, string text)
+        {
+            box.Text = text;
+            box.Dock = DockStyle.Fill;
+            box.ForeColor = palette.TextPrimary;
+        }
+
+        private UiButton MakeButton(string text, UiButtonRole role)
+        {
+            var button = new UiButton { Text = text, Height = 36, Role = role };
+            button.ApplyTheme(palette);
+            return button;
         }
 
         private void RefreshList(string id)
@@ -154,8 +346,12 @@ namespace CodexProxyManager
                 changed = true;
                 Close();
             }
-            catch { settings = serializer.Deserialize<ManagerSettings>(before); RefreshList(settings.ActiveApplicationId);
-                status.Text = "应用配置未保存，已恢复原列表。请检查输入和目录权限。"; }
+            catch
+            {
+                settings = serializer.Deserialize<ManagerSettings>(before);
+                RefreshList(settings.ActiveApplicationId);
+                status.Text = "应用配置未保存，已恢复原列表。请检查输入和目录权限。";
+            }
         }
 
         private void DeleteSelection(object sender, EventArgs e)
@@ -174,38 +370,12 @@ namespace CodexProxyManager
                 changed = true;
                 RefreshList(settings.ActiveApplicationId);
             }
-            catch { settings = serializer.Deserialize<ManagerSettings>(before); RefreshList(settings.ActiveApplicationId);
-                status.Text = "应用配置未保存，已恢复原列表。请检查目录权限。"; }
-        }
-
-        private Label LabelAt(string text, int x, int y, int w, int h, float size)
-        {
-            var label = new Label { Text = text, Left = x, Top = y, Width = w, Height = h,
-                ForeColor = ForeColor, Font = new Font(Font.FontFamily, size) };
-            Controls.Add(label);
-            return label;
-        }
-
-        private void TextAt(TextBox box, int x, int y, int width)
-        {
-            box.SetBounds(x, y, width, 28);
-            box.BackColor = Color.FromArgb(22, 27, 34);
-            box.ForeColor = ForeColor;
-            Controls.Add(box);
-        }
-
-        private void ComboAt(ComboBox box, int x, int y, int width)
-        {
-            box.SetBounds(x, y, width, 28);
-            box.DropDownStyle = ComboBoxStyle.DropDownList;
-            Controls.Add(box);
-        }
-
-        private void CheckAt(CheckBox box, string text, int y)
-        {
-            box.Text = text;
-            box.SetBounds(284, y, 544, 30);
-            Controls.Add(box);
+            catch
+            {
+                settings = serializer.Deserialize<ManagerSettings>(before);
+                RefreshList(settings.ActiveApplicationId);
+                status.Text = "应用配置未保存，已恢复原列表。请检查目录权限。";
+            }
         }
 
         private void UpdatePrivacyStatus()
@@ -216,17 +386,10 @@ namespace CodexProxyManager
             privacyStatus.Text = PrivacyProtection.Describe(new ManagedApplication
             {
                 LaunchMode = supported ? "chromium" : "environment",
-                LimitWebRtc = webRtcBox.Checked, RestrictBrowserDns = dnsBox.Checked,
+                LimitWebRtc = webRtcBox.Checked,
+                RestrictBrowserDns = dnsBox.Checked,
                 DisableQuic = quicBox.Checked
             });
-        }
-
-        private Button ButtonAt(string text, int x, int y, int width)
-        {
-            var button = new Button { Text = text, Left = x, Top = y, Width = width, Height = 34,
-                FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(48, 54, 61), ForeColor = ForeColor };
-            Controls.Add(button);
-            return button;
         }
     }
 }

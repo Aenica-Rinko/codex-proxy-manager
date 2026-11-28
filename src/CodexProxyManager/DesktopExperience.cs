@@ -11,28 +11,12 @@ namespace CodexProxyManager
     internal sealed class PanelTheme
     {
         internal bool Light;
-        private static readonly Color[] Dark = { Color.FromArgb(13,17,23), Color.FromArgb(22,27,34), Color.FromArgb(33,38,45),
-            Color.FromArgb(48,54,61), Color.FromArgb(26,55,82), Color.FromArgb(230,237,243), Color.FromArgb(139,148,158),
-            Color.FromArgb(170,185,202), Color.FromArgb(63,185,80), Color.FromArgb(210,160,70), Color.White };
-        private static readonly Color[] Bright = { Color.FromArgb(244,246,249), Color.FromArgb(255,255,255), Color.FromArgb(232,237,243),
-            Color.FromArgb(223,229,237), Color.FromArgb(216,232,252), Color.FromArgb(25,34,46), Color.FromArgb(84,98,116),
-            Color.FromArgb(67,85,108), Color.FromArgb(24,116,48), Color.FromArgb(133,91,15), Color.FromArgb(27,36,48) };
-        internal Color ColorFor(Color color)
-        {
-            for (int i = 0; i < Dark.Length; i++)
-                if (color.ToArgb() == (Light ? Dark[i] : Bright[i]).ToArgb()) return Light ? Bright[i] : Dark[i];
-            return color;
-        }
+        internal ThemePalette Palette { get { return UiTheme.For(Light); } }
+
         internal void Apply(Control root)
         {
-            // White is both a legacy text color and the light surface; map these separately.
-            if (Light && root.BackColor.ToArgb() == Color.White.ToArgb()) { }
-            else root.BackColor = ColorFor(root.BackColor);
-            var button = root as UiButton;
-            if (button != null && button.LightTheme != Light) { button.LightTheme = Light; button.Invalidate(); }
-            root.ForeColor = button != null && root.BackColor.ToArgb() == Color.FromArgb(31,111,235).ToArgb()
-                ? Color.White : ColorFor(root.ForeColor);
-            foreach (Control child in root.Controls) Apply(child);
+            UiTheme.IsLight = Light;
+            UiTheme.ApplyTree(root, Palette);
         }
     }
 
@@ -64,6 +48,7 @@ namespace CodexProxyManager
     }
 
     internal enum SessionEvent { Started, Resumed, Stopped, NodeChanged, ProfileChanged, ProvidersUpdated, Failed, ThemeNotSaved }
+
     internal sealed class SessionHistory
     {
         private readonly Queue<string> entries = new Queue<string>();
@@ -92,23 +77,70 @@ namespace CodexProxyManager
     {
         internal SessionHistoryForm(SessionHistory history, bool light)
         {
-            Text = "本次会话记录"; StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(740, 460); MinimumSize = new Size(600, 360);
-            Font = new Font("Microsoft YaHei UI", 10F); AutoScaleMode = AutoScaleMode.Font;
-            BackColor = Color.FromArgb(22,27,34); ForeColor = Color.FromArgb(230,237,243);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 1, RowCount = 3 };
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 54)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44)); Controls.Add(layout);
-            layout.Controls.Add(new Label { Dock = DockStyle.Fill, Text = "最近 100 条 · 仅内存保存，退出后清空；不含节点、地址或凭据。\r\n此窗口是打开时的快照，不代表目标网站连通性。" }, 0, 0);
-            var list = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true, BackColor = BackColor, ForeColor = ForeColor };
-            Action reload = delegate { list.Items.Clear(); list.Items.AddRange(history.Snapshot()); if (list.Items.Count == 0) list.Items.Add("本次运行暂无事件。"); };
-            reload(); layout.Controls.Add(list, 0, 1);
-            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
-            var close = new UiButton { Text = "关闭", Width = 100, Height = 34, DialogResult = DialogResult.Cancel, BackColor = Color.FromArgb(48,54,61), ForeColor = Color.White };
-            var clear = new UiButton { Text = "清空记录", Width = 120, Height = 34, BackColor = Color.FromArgb(48,54,61), ForeColor = Color.White };
+            ThemePalette palette = UiTheme.For(light);
+            Text = "本次会话记录";
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(760, 480);
+            MinimumSize = new Size(620, 380);
+            UiTheme.StyleForm(this, light);
+            DoubleBuffered = true;
+
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22, 18, 22, 18), ColumnCount = 1, RowCount = 4 };
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            Controls.Add(layout);
+
+            layout.Controls.Add(new Label
+            {
+                Text = "本次会话记录",
+                Dock = DockStyle.Fill,
+                Font = UiTheme.HeadingFont(15F),
+                ForeColor = palette.TextPrimary,
+                TextAlign = ContentAlignment.MiddleLeft
+            }, 0, 0);
+
+            layout.Controls.Add(new Label
+            {
+                Dock = DockStyle.Fill,
+                ForeColor = palette.TextSecondary,
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
+                Text = "最近 100 条 · 仅内存保存，退出后清空；不含节点、地址或凭据。\r\n此窗口是打开时的快照，不代表目标网站连通性。"
+            }, 0, 1);
+
+            var card = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(0, 4, 0, 12) };
+            card.ApplyTheme(palette);
+            var list = new ListBox
+            {
+                Dock = DockStyle.Fill,
+                HorizontalScrollbar = true,
+                BorderStyle = BorderStyle.None,
+                BackColor = palette.Surface,
+                ForeColor = palette.TextPrimary,
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
+                ItemHeight = 24
+            };
+            Action reload = delegate
+            {
+                list.Items.Clear();
+                list.Items.AddRange(history.Snapshot());
+                if (list.Items.Count == 0) list.Items.Add("本次运行暂无事件。");
+            };
+            reload();
+            card.Controls.Add(list);
+            layout.Controls.Add(card, 0, 2);
+
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 6, 0, 0) };
+            var close = new UiButton { Text = "关闭", Width = 104, Height = 36, DialogResult = DialogResult.Cancel, Role = UiButtonRole.Primary, Margin = new Padding(8, 0, 0, 0) };
+            var clear = new UiButton { Text = "清空记录", Width = 116, Height = 36, Role = UiButtonRole.Secondary, Margin = new Padding(0) };
+            close.ApplyTheme(palette);
+            clear.ApplyTheme(palette);
             clear.Click += delegate { history.Clear(); reload(); };
-            actions.Controls.Add(close); actions.Controls.Add(clear); layout.Controls.Add(actions, 0, 2); CancelButton = close;
-            if (light) new PanelTheme { Light = true }.Apply(this);
+            actions.Controls.Add(close);
+            actions.Controls.Add(clear);
+            layout.Controls.Add(actions, 0, 3);
+            CancelButton = close;
         }
     }
 }
