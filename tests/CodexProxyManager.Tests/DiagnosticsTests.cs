@@ -36,6 +36,12 @@ namespace CodexProxyManager
             var stopped = Diagnostics.Collect(input, true, CancellationToken.None);
             Assert(stopped.Rows.Exists(r => r.Code == "CORE_API" && r.Status == "跳过"), "Stopped session must skip API access");
             Assert(stopped.Rows.Exists(r => r.Code == "LOCAL_PORT" && r.Status == "注意"), "Occupied port in stopped session must be identified");
+            input.CleanupPending = true;
+            var pending = Diagnostics.Collect(input, false, CancellationToken.None);
+            Assert(pending.Rows.Exists(r => r.Code == "SESSION" && r.Status == "注意" && r.Message.Contains("清理未完成")),
+                "Pending cleanup was reported as stopped");
+            Assert(pending.Rows.Exists(r => r.Code == "CORE_API" && r.Status == "跳过"), "Pending cleanup made an API call");
+            input.CleanupPending = false;
             input.SessionActive = true;
 
             var fake = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(

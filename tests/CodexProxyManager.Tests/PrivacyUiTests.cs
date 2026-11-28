@@ -92,6 +92,13 @@ namespace CodexProxyManager
                         !Field<Button>(center, "clear").Enabled, "screenshot or active session guard missing");
                 }
                 dashboard.SetScreenshotPrivacy(false);
+                using (var pendingCenter = new PrivacyCenterForm(delegate { return ApplicationConfiguration.DefaultApplication(); },
+                    delegate { return false; }, logs, dashboard, delegate { }, delegate { return true; }))
+                {
+                    Check(Field<Label>(pendingCenter, "rtcState").Text.Contains("清理未完成") &&
+                        !Field<Button>(pendingCenter, "edit").Enabled && !Field<Button>(pendingCenter, "clear").Enabled,
+                        "cleanup pending guard missing in privacy center");
+                }
                 Check(list.Items[0].Text == secret && Field<Label>(dashboard, "applicationValue").Text.Contains(secret), "privacy toggle could not restore view");
                 Check(nodes[0].Name == secret && (string)list.Items[0].Tag == secret, "view masking changed source data");
             }

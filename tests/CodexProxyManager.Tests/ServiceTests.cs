@@ -116,9 +116,52 @@ namespace CodexProxyManager
             Check(coordinator.TryEnterHealthCheck(), "health check lock not released");
             coordinator.ExitHealthCheck();
             Check(coordinator.TryBeginStop(out opRev) && coordinator.Phase == SessionPhase.Stopping && coordinator.IsBusy, "stop transition");
-            coordinator.MarkStopped();
+            Check(coordinator.CompleteCleanup(delegate { }), "stopped event lost");
             coordinator.EndOperation();
             Check(coordinator.Phase == SessionPhase.Idle && !coordinator.IsActive && !coordinator.IsBusy && !coordinator.CoreReachable, "stopped state");
+
+            foreach (string operation in new[] { "stop", "exit", "failed-start rollback" })
+            {
+                Check(coordinator.TryBeginStart(out opRev), "cannot start fixture operation");
+                if (operation != "failed-start rollback")
+                {
+                    coordinator.CompleteStartSuccess();
+                    Check(operation == "stop" ? coordinator.TryBeginStop(out opRev) : coordinator.TryBeginExit(out opRev),
+                        "cannot begin cleanup fixture");
+                }
+                int beforeFailure = coordinator.Revision;
+                bool failed = false;
+                try { coordinator.CompleteCleanup(delegate { throw new IOException("fixture cleanup failure"); }); }
+                catch (IOException) { failed = true; }
+                Check(failed && coordinator.Phase == SessionPhase.CleanupPending && coordinator.IsBusy &&
+                    coordinator.Revision > beforeFailure, "cleanup failure lost ownership or failed to invalidate callbacks");
+                coordinator.EndOperation();
+                Check(coordinator.Phase == SessionPhase.CleanupPending && !coordinator.IsBusy && !coordinator.IsActive &&
+                    !coordinator.CoreReachable, "cleanup failure reported idle or healthy");
+                Check(!coordinator.TryBeginStart(out opRev) && !coordinator.TryBeginOperation(false, true, out opRev) &&
+                    !coordinator.TryBeginOperation(true, false, out opRev) && !coordinator.TryBeginOperation(false, false, out opRev) &&
+                    !coordinator.ShouldTriggerHealthCheck(true) && !coordinator.RecordTargetPresence(false),
+                    "pending cleanup allowed configuration, start, write, or automatic retry");
+                if (operation == "exit")
+                {
+                    Check(coordinator.TryBeginExit(out opRev), "exit retry blocked");
+                    Check(coordinator.CompleteCleanup(delegate { }) && coordinator.IsExiting, "successful exit retry left exiting phase");
+                    coordinator = new SessionCoordinator();
+                }
+                else
+                {
+                    Check(coordinator.TryBeginStop(out opRev), "stop retry blocked");
+                    Check(coordinator.CompleteCleanup(delegate { }) == (operation == "stop"), "retry recorded wrong stopped event");
+                    coordinator.EndOperation();
+                    Check(coordinator.Phase == SessionPhase.Idle && !coordinator.IsBusy &&
+                        coordinator.TryBeginOperation(false, true, out opRev), "successful retry did not re-enable configuration");
+                    coordinator.EndOperation();
+                }
+            }
+            var pendingWithoutCompletion = new SessionCoordinator();
+            Check(pendingWithoutCompletion.TryBeginStop(out opRev), "idle cleanup fixture not started");
+            pendingWithoutCompletion.EndOperation();
+            Check(pendingWithoutCompletion.Phase == SessionPhase.CleanupPending, "missing stop completion silently allowed idle");
 
             var meter = new TrafficMeter();
             DateTime t0 = new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);

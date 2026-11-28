@@ -19,7 +19,7 @@ namespace CodexProxyManager
         internal string CoreUrl, CoreSecret, NodeUrl, NodeSecret, GroupName;
         internal string[] ProcessNames;
         internal int MixedPort;
-        internal bool SessionActive, CoreAlive, ApplicationRunning;
+        internal bool SessionActive, CoreAlive, ApplicationRunning, CleanupPending;
         internal string PrivacySummary;
     }
 
@@ -97,7 +97,9 @@ namespace CodexProxyManager
             AddFile(report, "PROFILE_FILE", input.ConfigPath);
             AddFile(report, "GEOSITE_FILE", Path.Combine(input.CoreHome, "GeoSite.dat"));
             AddFile(report, "GEOIP_FILE", Path.Combine(input.CoreHome, "geoip.metadb"));
-            report.Add("SESSION", "信息", input.SessionActive ? "专用代理会话运行中。" : "专用代理已停止；可以检查文件和端口。启动后可检查实际流量。");
+            report.Add("SESSION", input.CleanupPending ? "注意" : "信息", input.CleanupPending
+                ? "专用代理清理未完成；核心可能仍在运行，请从管理器重试停止。"
+                : input.SessionActive ? "专用代理会话运行中。" : "专用代理已停止；可以检查文件和端口。启动后可检查实际流量。");
             report.Add("APPLICATION", input.ApplicationRunning ? "通过" : "信息",
                 input.ApplicationRunning ? "检测到目标应用进程；是否使用代理请结合 FLOW 检查。" : "未检测到目标应用进程。");
             report.Add("PRIVACY", "信息", input.PrivacySummary ?? "未检查应用隐私设置；未验证泄漏情况。");

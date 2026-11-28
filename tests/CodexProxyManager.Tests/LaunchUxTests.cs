@@ -165,6 +165,19 @@ namespace CodexProxyManager
                 form.SetBusy(true, "处理测试"); Check(!start.Enabled && !stop.Enabled, "busy action enabled");
                 Check(!Field<Button>(form, "processesButton").Enabled, "busy process entry enabled");
                 form.SetBusy(false, "");
+                form.UpdateStatus(false, "清理未完成", "—", 0, 0, 0, 0, 0, true);
+                Check(!start.Enabled && stop.Enabled && stop.Text == "重试停止代理" &&
+                    !Field<Button>(form, "profilesButton").Enabled && !Field<Button>(form, "applicationsButton").Enabled &&
+                    !Field<Button>(form, "processesButton").Enabled && !Field<Button>(form, "groupsButton").Enabled &&
+                    Field<Button>(form, "diagnosticsButton").Enabled &&
+                    Field<Label>(form, "readinessValue").Text.Contains("可能仍在运行") &&
+                    Field<Label>(form, "footerValue").Text.Contains("清理未完成"), "cleanup pending actions or status incorrect");
+                form.SetScreenshotPrivacy(true);
+                Check(stop.Enabled && Field<Label>(form, "footerValue").Text.Contains("清理未完成"), "privacy mode hid safe recovery action");
+                form.SetScreenshotPrivacy(false);
+                Render(form, "ux-cleanup-pending");
+                form.UpdateStatus(false, "已停止", "—", 0, 0, 0, 0, 0);
+                Check(!stop.Enabled && Field<Button>(form, "applicationsButton").Enabled, "successful retry did not clear UI gate");
                 form.UpdateStatus(true, "入口可用", "示例节点 A", 0, 0, 0, 0, 0);
                 Check(!start.Enabled && stop.Enabled && Field<Label>(form, "readinessValue").Text.Contains("未检测"), "active claims or controls wrong");
                 Check(starts == 0, "state updates launched an application");

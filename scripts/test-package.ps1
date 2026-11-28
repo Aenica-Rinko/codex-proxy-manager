@@ -12,7 +12,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $destination
     }
     # Canary files must never appear in the archive, even when inside the source tree.
-    foreach ($name in @('settings.json','node-preferences.json','ui-theme.txt','manager.log','CodexProxyManager.old.exe',
+    foreach ($name in @('.env','.env.local','settings.json','node-preferences.json','ui-theme.txt','manager.log','CodexProxyManager.old.exe',
         'profiles\private.yaml','runtime\mihomo.exe','runtime\data\GeoSite.dat','src\CodexProxyManager\unlisted.cs',
         'app\settings.json','app\runtime\mihomo.exe','artifacts\old.zip','unlisted.txt')) {
         $path = Join-Path $fixture $name
@@ -27,7 +27,8 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($archivePath)
     try {
         $expected = @((Get-PackageFileMap).Keys) + 'CodexProxyManager.exe' + 'manifest.json'
-        $entryNames = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+        $entryNames = @($archive.Entries | ForEach-Object { $_.FullName })
+        if ($entryNames -match '\\') { throw 'Archive entry names must use forward slashes' }
         if (@(Compare-Object ($expected | Sort-Object) ($entryNames | Sort-Object)).Count -ne 0) { throw 'Unexpected archive contents' }
         $reader = New-Object IO.StreamReader($archive.GetEntry('manifest.json').Open())
         try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
@@ -41,7 +42,7 @@ try {
         if ($licenseText -ne [IO.File]::ReadAllText((Join-Path $root 'LICENSE')) -or
             $licenseText.Length -lt 35000 -or $licenseText -notmatch 'END OF TERMS AND CONDITIONS') { throw 'Missing or incomplete GPL license' }
         foreach ($record in $manifest.files) {
-            $entry = @($archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -eq $record.path })[0]
+            $entry = $archive.GetEntry($record.path)
             if (-not $entry) { throw 'Manifest refers to missing entry' }
             $stream = $entry.Open()
             $sha = [Security.Cryptography.SHA256]::Create()

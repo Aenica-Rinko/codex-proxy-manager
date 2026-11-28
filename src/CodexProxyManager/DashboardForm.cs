@@ -68,6 +68,7 @@ namespace CodexProxyManager
         private string activeProfileName = "默认档案";
         private bool busy;
         private bool active;
+        private bool cleanupPending;
         private string currentStatusText = "已停止";
         private readonly TableLayoutPanel mainLayout;
         private readonly Control overviewSummary, nodesPanel, statsPanel;
@@ -349,8 +350,8 @@ namespace CodexProxyManager
             overviewGrid.Controls.Add(profileCard, 0, 0);
 
             var bottomBento = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-            bottomBento.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-            bottomBento.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+            bottomBento.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
+            bottomBento.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
 
             var guidanceCard = MakeCard(new Padding(20, 14, 20, 14), new Padding(0, 0, 6, 0));
             var guidanceLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
@@ -394,10 +395,10 @@ namespace CodexProxyManager
             };
             primaryLabels.Add(shortcutsTitle);
             var shortcutGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 4, Margin = new Padding(0, 2, 0, 0) };
-            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
-            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 66));
-            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
             for (int i = 0; i < 3; i++) shortcutGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
             shortcutGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             AddShortcutRow(shortcutGrid, 0, "Ctrl+1", "连接概览", "Ctrl+T", "切换深/浅主题");
@@ -808,14 +809,15 @@ namespace CodexProxyManager
         private void ApplyStatusAccent()
         {
             ThemePalette palette = theme.Palette;
-            statusValue.ForeColor = !active ? palette.TextMuted :
+            statusValue.ForeColor = cleanupPending ? palette.Warning : !active ? palette.TextMuted :
                 currentStatusText == "入口可用" ? palette.Success : palette.Warning;
         }
 
         private void ApplyReadinessAccent()
         {
             ThemePalette palette = theme.Palette;
-            if (active) readinessCard.AccentStrip = palette.Success;
+            if (cleanupPending) readinessCard.AccentStrip = palette.Warning;
+            else if (active) readinessCard.AccentStrip = palette.Success;
             else if (readiness.Kind == LaunchReadinessKind.Launch || readiness.Kind == LaunchReadinessKind.Resume)
                 readinessCard.AccentStrip = palette.Success;
             else if (readiness.Kind == LaunchReadinessKind.Checking)
@@ -945,10 +947,11 @@ namespace CodexProxyManager
         private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, string lParam);
 
         internal void UpdateStatus(bool isActive, string status, string node, double downBytes, double upBytes,
-            long downTotal, long upTotal, int connections)
+            long downTotal, long upTotal, int connections, bool isCleanupPending = false)
         {
             bool activeChanged = active != isActive;
             active = isActive;
+            cleanupPending = isCleanupPending;
             currentStatusText = status;
             statusValue.Text = status;
             ApplyStatusAccent();
@@ -1072,27 +1075,29 @@ namespace CodexProxyManager
             favoriteButton.Enabled = !busy && nodeList.SelectedItems.Count == 1;
             favoriteButton.Text = nodeList.SelectedItems.Count == 1 && favorites.Contains(Convert.ToString(nodeList.SelectedItems[0].Tag))
                 ? "取消收藏" : "收藏选中";
-            startButton.Text = busy ? "正在处理…" : active ? "代理运行中" : readiness.ActionText;
-            startButton.Enabled = !busy && !active && readiness.Kind != LaunchReadinessKind.Checking;
+            startButton.Text = busy ? "正在处理…" : cleanupPending ? "清理未完成" : active ? "代理运行中" : readiness.ActionText;
+            startButton.Enabled = !busy && !active && !cleanupPending && readiness.Kind != LaunchReadinessKind.Checking;
             if (readinessValue != null)
-                readinessValue.Text = (active ? "应用：本次会话已启动或恢复；启动参数的实际效果待验证。停止代理不会关闭应用，也不保证自动直连。" : readiness.Hint) +
+                readinessValue.Text = (cleanupPending ? "代理核心可能仍在运行。请点击“重试停止代理”；管理器不会关闭目标应用。" :
+                    active ? "应用：本次会话已启动或恢复；启动参数的实际效果待验证。停止代理不会关闭应用，也不保证自动直连。" : readiness.Hint) +
                     "\r\n目标网站连通性：未检测；入口可用不等于网站可用或隐私验证通过。";
-            stopButton.Enabled = !busy && active;
-            stopButton.Role = active ? UiButtonRole.Danger : UiButtonRole.Secondary;
+            stopButton.Text = cleanupPending ? "重试停止代理" : "停止代理";
+            stopButton.Enabled = !busy && (active || cleanupPending);
+            stopButton.Role = active || cleanupPending ? UiButtonRole.Danger : UiButtonRole.Secondary;
             stopButton.Invalidate();
             if (groupsButton != null) groupsButton.Enabled = !busy && active && !screenshotPrivacy;
-            if (nodePageHint != null) nodePageHint.Text = busy ? "正在处理，请稍候…" : active ? "入口成员 · 测速不代表最大带宽" :
+            if (nodePageHint != null) nodePageHint.Text = busy ? "正在处理，请稍候…" : cleanupPending ? "代理清理未完成 · 请先重试停止" : active ? "入口成员 · 测速不代表最大带宽" :
                 catalog.Count == 0 ? "代理已停止 · 启动后可获取节点与策略" : "代理已停止 · 上次列表仅供参考，启动后刷新";
             testButton.Enabled = !busy && active;
             fastestButton.Enabled = !busy && active;
             switchButton.Enabled = !busy && active && nodeList.SelectedItems.Count == 1;
             refreshButton.Enabled = !busy && active;
-            profilesButton.Enabled = !busy && !active && !screenshotPrivacy;
-            applicationsButton.Enabled = !busy && !active && !screenshotPrivacy;
+            profilesButton.Enabled = !busy && !active && !cleanupPending && !screenshotPrivacy;
+            applicationsButton.Enabled = !busy && !active && !cleanupPending && !screenshotPrivacy;
             diagnosticsButton.Enabled = !busy;
             guideButton.Enabled = !screenshotPrivacy;
             if (historyButton != null) historyButton.Enabled = !screenshotPrivacy;
-            if (processesButton != null) processesButton.Enabled = !busy && !active && !screenshotPrivacy;
+            if (processesButton != null) processesButton.Enabled = !busy && !active && !cleanupPending && !screenshotPrivacy;
         }
 
         internal void SetScreenshotPrivacy(bool enabled)
@@ -1121,7 +1126,8 @@ namespace CodexProxyManager
         private void UpdateFooter()
         {
             if (profileSummary != null) profileSummary.Text = "当前代理档案\r\n" + (screenshotPrivacy ? "档案已隐藏" : activeProfileName);
-            footerValue.Text = screenshotPrivacy ? (active ? "代理运行中 · 界面信息已隐藏" : "专用代理已停止 · 界面信息已隐藏") :
+            footerValue.Text = cleanupPending ? "代理清理未完成 · 可重试停止" :
+                screenshotPrivacy ? (active ? "代理运行中 · 界面信息已隐藏" : "专用代理已停止 · 界面信息已隐藏") :
                 "档案：" + activeProfileName + (active ? " · 本地代理 " + localProxyEndpoint : " · 专用代理已停止");
         }
 

@@ -1,4 +1,6 @@
 # Personal proxy profiles and credentials
+.env
+.env.*
 codex-mihomo.yaml
 settings.json
 node-preferences.json

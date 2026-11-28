@@ -5,7 +5,7 @@
 **面向 Windows 的轻量级应用隔离代理管理器**  
 让 Codex 及兼容桌面应用走独立代理入口，而不改动 Windows 系统代理或全局环境变量。
 
-[![Version](https://img.shields.io/badge/version-v1.2.1-3B82F6?style=flat-square)](docs/RELEASE_NOTES.md)
+[![Stable Release](https://img.shields.io/badge/release-v1.2.2-3B82F6?style=flat-square)](https://github.com/Aenica-Rinko/codex-proxy-manager/releases/tag/v1.2.2)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0F172A?style=flat-square)](#-快速上手)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.7.2%2B-2563EB?style=flat-square)](#-快速上手)
 [![License](https://img.shields.io/badge/license-GPL--3.0--only-16A34A?style=flat-square)](LICENSE)
@@ -100,7 +100,7 @@
 2. **不支持中途接管普通启动的进程**：通过开始菜单或桌面图标直接打开的应用无法在运行途中补上启动参数；环境变量模式或参数无法核实时仍需退出后由管理器重新启动。若关闭窗口后仍有后台进程驻留，可在「连接概览」中使用 **“检测 / 结束应用进程”** 核查。
 3. **停止代理 ≠ 自动直连**：点击“停止代理”仅停止本项目的独立核心，不会强制关闭目标应用，也不会清除应用已有的代理启动参数。
 4. **速度与延迟说明**：面板“速度”指当前实时流量速率而非线路最大带宽；“测试延迟”不代表下载测速或目标站点一定可登录。
-5. **共存与环境边界**：此前反馈的 Microsoft Store / 游戏共存变慢问题已由维护者确认解决（对照排障方法仍保留于 [COEXISTENCE_TEST.md](docs/COEXISTENCE_TEST.md) 供复测）。如本机同时运行其他代理软件的系统代理或 TUN，本项目不会替你修改它们；独立干净 Windows 与真实多屏高 DPI 专项验证仍在持续完善中。
+5. **共存与环境边界**：此前反馈的 Microsoft Store / 游戏变慢已解决；维护者确认当时是本地网速问题（对照排障方法仍保留于 [COEXISTENCE_TEST.md](docs/COEXISTENCE_TEST.md)）。如本机同时运行其他代理软件的系统代理或 TUN，本项目不会替你修改它们；独立干净 Windows 与真实多屏高 DPI 专项验证仍在持续完善中。
 
 </details>
 

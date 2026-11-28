@@ -5,7 +5,7 @@ using System.Threading;
 
 namespace CodexProxyManager
 {
-    internal enum SessionPhase { Idle, Starting, Active, Stopping, Exiting }
+    internal enum SessionPhase { Idle, Starting, Active, Stopping, Exiting, CleanupPending }
 
     internal struct TrafficRates
     {
@@ -98,7 +98,7 @@ namespace CodexProxyManager
             lock (gate)
             {
                 opRevision = Volatile.Read(ref revision);
-                if (busy || phase == SessionPhase.Exiting) return false;
+                if (busy || phase == SessionPhase.Exiting || phase == SessionPhase.CleanupPending) return false;
                 if (requireActive && phase != SessionPhase.Active) return false;
                 if (requireIdle && phase != SessionPhase.Idle) return false;
                 busy = true;
@@ -127,7 +127,7 @@ namespace CodexProxyManager
                 opRevision = Volatile.Read(ref revision);
                 if (busy || phase == SessionPhase.Exiting) return false;
                 busy = true;
-                if (phase == SessionPhase.Active) phase = SessionPhase.Stopping;
+                phase = SessionPhase.Stopping;
                 opRevision = Interlocked.Increment(ref revision);
                 return true;
             }
@@ -158,10 +158,24 @@ namespace CodexProxyManager
             }
         }
 
-        internal void MarkStopped()
+        internal bool CompleteCleanup(Action stop)
         {
+            // Never hold the coordinator lock across process I/O. The caller owns the
+            // lifecycle operation; a failed stop must not release the session as idle.
+            try { stop(); }
+            catch
+            {
+                lock (gate)
+                {
+                    Interlocked.Increment(ref revision);
+                    phase = SessionPhase.CleanupPending;
+                    coreReachable = false;
+                }
+                throw;
+            }
             lock (gate)
             {
+                bool wasActive = sawTarget;
                 Interlocked.Increment(ref revision);
                 if (phase != SessionPhase.Exiting) phase = SessionPhase.Idle;
                 coreReachable = false;
@@ -169,6 +183,7 @@ namespace CodexProxyManager
                 missingTargetTicks = 0;
                 dashboardTicks = 0;
                 healthCheckTicks = 0;
+                return wasActive;
             }
         }
 
@@ -177,17 +192,12 @@ namespace CodexProxyManager
             lock (gate)
             {
                 busy = false;
-                if (phase == SessionPhase.Starting || phase == SessionPhase.Stopping)
-                    phase = SessionPhase.Idle;
-            }
-        }
-
-        internal void AbortExit()
-        {
-            lock (gate)
-            {
-                busy = false;
-                phase = SessionPhase.Idle;
+                if (phase == SessionPhase.Starting) phase = SessionPhase.Idle;
+                else if (phase == SessionPhase.Stopping || phase == SessionPhase.Exiting)
+                {
+                    phase = SessionPhase.CleanupPending;
+                    coreReachable = false;
+                }
             }
         }
 

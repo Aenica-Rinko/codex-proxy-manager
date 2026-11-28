@@ -350,7 +350,8 @@ namespace CodexProxyManager
                 if (busy) return;
                 using (var form = new PrivacyCenterForm(delegate { return targetApplication; },
                     delegate { return sessionActive; }, startup.LogsDirectory, host,
-                    delegate { OpenConfiguration(true); })) form.ShowDialog(host);
+                    delegate { OpenConfiguration(true); },
+                    delegate { return EnsureCoordinator().Phase == SessionPhase.CleanupPending; })) form.ShowDialog(host);
             };
             host.FormClosing += HostFormClosing;
             host.StartRequested += delegate { BeginStart(); };
@@ -403,7 +404,7 @@ namespace CodexProxyManager
             openItem.Click += delegate { if (!host.ScreenshotPrivacy) Process.Start("explorer.exe", startup.UserDataRoot); };
             menu.Opening += delegate
             {
-                profilesItem.Enabled = !busy && !sessionActive && !host.ScreenshotPrivacy;
+                profilesItem.Enabled = !busy && EnsureCoordinator().Phase == SessionPhase.Idle && !host.ScreenshotPrivacy;
                 openItem.Enabled = !host.ScreenshotPrivacy;
             };
             exitItem.Click += delegate { ExitManager(); };
@@ -441,8 +442,21 @@ namespace CodexProxyManager
             if (state.RecordTargetPresence(codexRunning))
                 BeginStop(false);
 
+            UpdateSessionControls();
+            if (state.ShouldTriggerHealthCheck(autoFailover))
+                BeginAutoHealthCheck();
+            UpdateDashboard();
+        }
+
+        private void UpdateSessionControls()
+        {
+            SessionCoordinator state = EnsureCoordinator();
+            SessionPhase phase = state.Phase;
+            bool pending = phase == SessionPhase.CleanupPending;
             if (busy)
                 SetStatus("状态：正在处理…");
+            else if (pending)
+                SetStatus("状态：清理未完成 · 可重试");
             else if (sessionActive && state.CoreReachable)
                 SetStatus("状态：运行中 · " + mixedPort);
             else if (sessionActive)
@@ -451,18 +465,16 @@ namespace CodexProxyManager
                 SetStatus("状态：专用代理已停止");
 
             RefreshReadiness();
-            startItem.Text = sessionActive ? "代理运行中" : readiness.ActionText;
-            startItem.Enabled = !busy && !sessionActive && readiness.Kind != LaunchReadinessKind.Checking;
-            stopItem.Enabled = !busy && (sessionActive || File.Exists(statePath));
-            if (state.ShouldTriggerHealthCheck(autoFailover))
-                BeginAutoHealthCheck();
-            UpdateDashboard();
+            startItem.Text = pending ? "清理未完成" : sessionActive ? "代理运行中" : readiness.ActionText;
+            startItem.Enabled = !busy && phase == SessionPhase.Idle && readiness.Kind != LaunchReadinessKind.Checking;
+            stopItem.Text = pending ? "重试停止代理" : "停止专用代理";
+            stopItem.Enabled = !busy && (pending || sessionActive || File.Exists(statePath));
         }
 
         private void RefreshReadiness()
         {
-            if (busy || sessionActive || allowExit) return;
             SessionCoordinator state = EnsureCoordinator();
+            if (busy || state.Phase != SessionPhase.Idle || allowExit) return;
             int revision = Volatile.Read(ref sessionRevision);
             DateTime now = DateTime.UtcNow;
             bool revisionChanged;
@@ -483,7 +495,8 @@ namespace CodexProxyManager
                 {
                     Ui(delegate
                     {
-                        if (host.IsDisposed || !LaunchReadinessPoller.CanApply(revision, Volatile.Read(ref sessionRevision), sessionActive, busy, allowExit)) return;
+                        if (host.IsDisposed || state.Phase != SessionPhase.Idle ||
+                            !LaunchReadinessPoller.CanApply(revision, Volatile.Read(ref sessionRevision), sessionActive, busy, allowExit)) return;
                         readiness = result;
                         state.RecordReadinessApplied(revision, DateTime.UtcNow, 5);
                         host.SetReadiness(result);
@@ -501,6 +514,12 @@ namespace CodexProxyManager
         {
             TrafficMeter meter = EnsureTrafficMeter();
             SessionCoordinator state = EnsureCoordinator();
+            if (state.Phase == SessionPhase.CleanupPending)
+            {
+                host.UpdateStatus(false, "清理未完成", "—", 0, 0, meter.PreviousDownloadTotal,
+                    meter.PreviousUploadTotal, 0, true);
+                return;
+            }
             if (!sessionActive)
             {
                 meter.Reset();
@@ -761,6 +780,7 @@ namespace CodexProxyManager
             {
                 CorePath = corePath, ConfigPath = configPath, CoreHome = coreHome, StatePath = statePath,
                 MixedPort = mixedPort, SessionActive = sessionActive, CoreAlive = alive,
+                CleanupPending = EnsureCoordinator().Phase == SessionPhase.CleanupPending,
                 ApplicationRunning = ApplicationConfiguration.IsRunning(targetApplication),
                 PrivacySummary = PrivacyProtection.Describe(targetApplication, sessionActive),
                 ProcessNames = targetApplication.Id == "codex" ? new[] { "ChatGPT.exe", "codex.exe" } : new[] { Path.GetFileName(targetApplication.Executable) },
@@ -774,10 +794,15 @@ namespace CodexProxyManager
         {
             if (busy) return;
             if (host.ScreenshotPrivacy) { Notify("截图模式下不能打开私人配置窗口。", ToolTipIcon.Info); return; }
-            if (sessionActive)
+            SessionPhase phase = EnsureCoordinator().Phase;
+            if (phase != SessionPhase.Idle)
             {
-                MessageBox.Show("请先点击“停止代理”，再切换应用或代理档案。\n修改启动端口或隐私参数后需要重新启动目标应用。",
-                    "代理正在运行", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                if (phase == SessionPhase.CleanupPending)
+                    MessageBox.Show("代理清理未完成，请先点击“重试停止代理”，再切换应用或代理档案。",
+                        "清理未完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else
+                    MessageBox.Show("请先点击“停止代理”，再切换应用或代理档案。\n修改启动端口或隐私参数后需要重新启动目标应用。",
+                        "代理正在运行", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
@@ -863,6 +888,7 @@ namespace CodexProxyManager
                 return;
             }
             SessionCoordinator state = EnsureCoordinator();
+            if (state.Phase != SessionPhase.Idle) return;
             if (state.ReadinessRevision != Volatile.Read(ref sessionRevision) || readiness.Kind == LaunchReadinessKind.Checking)
             { RefreshReadiness(); return; }
             if (readiness.Kind == LaunchReadinessKind.MissingFiles)
@@ -905,7 +931,9 @@ namespace CodexProxyManager
             {
                 Program.AppendLog(managerLog, "START ERROR: " + ex);
                 try { EndSessionCore(); } catch { }
-                ShowError(ex.Message + "\r\n\r\n下一步：打开“连接诊断”检查组件、端口和档案。若提示应用已运行，请保存工作并退出应用后重试；管理器不会替你关闭应用。");
+                ShowError(EnsureCoordinator().Phase == SessionPhase.CleanupPending
+                    ? "启动失败，且代理清理未完成。请点击“重试停止代理”；未关闭目标应用。"
+                    : ex.Message + "\r\n\r\n下一步：打开“连接诊断”检查组件、端口和档案。若提示应用已运行，请保存工作并退出应用后重试；管理器不会替你关闭应用。");
             }
             finally
             {
@@ -916,6 +944,8 @@ namespace CodexProxyManager
                 }
                 Ui(delegate
                 {
+                    UpdateSessionControls();
+                    UpdateDashboard();
                     host.SetBusy(false, "");
                     if (startedSuccessfully && autoSelectFastest) BeginFastestSelection(true);
                 });
@@ -938,13 +968,13 @@ namespace CodexProxyManager
                 catch (Exception ex)
                 {
                     Program.AppendLog(managerLog, "STOP ERROR: " + ex);
-                    ShowError("停止专用代理时发生错误：" + ex.Message);
+                    ShowError("停止代理未完成。请点击“重试停止代理”。\r\n\r\n" + ex.Message);
                 }
                 finally
                 {
                     EnsureCoordinator().EndOperation();
                     SyncProjectedState();
-                    Ui(delegate { host.SetBusy(false, ""); });
+                    Ui(RefreshAfterCleanup);
                 }
             });
         }
@@ -960,13 +990,11 @@ namespace CodexProxyManager
 
         private void EndSessionCore()
         {
-            bool wasActive = sessionActive;
             SessionCoordinator state = EnsureCoordinator();
             state.IncrementRevision();
             SyncProjectedState();
             state.CoreReachable = false;
-            if (sessionService != null) sessionService.Stop();
-            state.MarkStopped();
+            bool wasActive = state.CompleteCleanup(delegate { if (sessionService != null) sessionService.Stop(); });
             SyncProjectedState();
             if (wasActive) Ui(delegate { host.RecordEvent(SessionEvent.Stopped); });
             if (nodeService != null) nodeService.Health.Reset();
@@ -976,6 +1004,13 @@ namespace CodexProxyManager
             currentNodeName = null;
             currentNodes = new List<NodeInfo>();
             Program.AppendLog(managerLog, "Session ended.");
+        }
+
+        private void RefreshAfterCleanup()
+        {
+            UpdateSessionControls();
+            UpdateDashboard();
+            host.SetBusy(false, "");
         }
 
         private bool IsCodexRunning()
@@ -1040,10 +1075,10 @@ namespace CodexProxyManager
                 try { EndSessionCore(); }
                 catch
                 {
-                    EnsureCoordinator().AbortExit();
+                    EnsureCoordinator().EndOperation();
                     SyncProjectedState();
-                    ShowError("退出清理未完成，请检查连接诊断后重试。目标应用未被关闭。");
-                    Ui(delegate { host.SetBusy(false, ""); });
+                    ShowError("退出清理未完成。可点击“重试停止代理”，或再次退出管理器。目标应用未被关闭。");
+                    Ui(RefreshAfterCleanup);
                     return;
                 }
                 Ui(delegate

@@ -38,9 +38,17 @@ try {
         $manifest.files += [ordered]@{ path = $name; sha256 = (Get-FileHash -LiteralPath (Join-Path $stage $name) -Algorithm SHA256).Hash.ToLowerInvariant() }
     }
     [IO.File]::WriteAllText((Join-Path $stage 'manifest.json'), ($manifest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem
     $temporaryZip = Join-Path $scratch 'package.zip'
-    [IO.Compression.ZipFile]::CreateFromDirectory($stage, $temporaryZip)
+    # Explicit names preserve the manifest's forward slashes on both PowerShell runtimes.
+    $archive = [IO.Compression.ZipFile]::Open($temporaryZip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($name in (($files + $exe + 'manifest.json') | Sort-Object)) {
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive, (Join-Path $stage $name), $name, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    }
+    finally { $archive.Dispose() }
     $hash = (Get-FileHash -LiteralPath $temporaryZip -Algorithm SHA256).Hash.ToLowerInvariant()
     # Copy only after staging/build/hash succeed. Do not overwrite existing release files.
     [IO.File]::Copy($temporaryZip, $archivePath, $false)

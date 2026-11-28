@@ -13,6 +13,7 @@ namespace CodexProxyManager
     {
         private readonly Func<ManagedApplication> application;
         private readonly Func<bool> active;
+        private readonly Func<bool> cleanupPending;
         private readonly DashboardForm dashboard;
         private readonly Label appLabel, rtcState, dnsState, quicState, result;
         private readonly UiButton edit, probe, logs, clear;
@@ -22,10 +23,12 @@ namespace CodexProxyManager
         private bool running;
 
         internal PrivacyCenterForm(Func<ManagedApplication> application, Func<bool> active,
-            string logsDirectory, DashboardForm dashboard, Action editApplication)
+            string logsDirectory, DashboardForm dashboard, Action editApplication,
+            Func<bool> cleanupPending = null)
         {
             this.application = application;
             this.active = active;
+            this.cleanupPending = cleanupPending;
             this.dashboard = dashboard;
             Text = "隐私保护 · " + AppInfo.DisplayVersion;
             ClientSize = new Size(880, 760);
@@ -125,7 +128,7 @@ namespace CodexProxyManager
             };
             clear.Click += delegate
             {
-                if (active()) return;
+                if (active() || (cleanupPending != null && cleanupPending())) return;
                 if (MessageBox.Show(this, "清理本项目三份日志及各自的轮转备份？删除后不能从程序中恢复。节点、设置和其他文件会保留。",
                     "清理日志", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
                 try { int count = PrivacyLog.Clear(logsDirectory); result.Text = "已清理 " + count + " 份日志；其他文件保留。"; }
@@ -206,17 +209,21 @@ namespace CodexProxyManager
         {
             ManagedApplication app = application();
             bool supported = app != null && app.LaunchMode == "chromium";
+            bool pending = cleanupPending != null && cleanupPending();
+            bool sessionRunning = active();
             appLabel.Text = "当前应用：" + (dashboard.ScreenshotPrivacy ? "应用已隐藏" : app == null ? "未选择" : app.Name);
-            string state = active() ? "已请求 · 行为未验证" : "已配置 · 下次启动生效";
+            string state = pending ? "代理清理未完成 · 请先重试停止" :
+                sessionRunning ? "已请求 · 行为未验证" : "已配置 · 下次启动生效";
             rtcState.Text = !supported ? "不支持此启动模式" : PrivacyProtection.WebRtcRequested(app) ? state : "未启用";
             dnsState.Text = !supported ? "不支持此启动模式" : app.RestrictBrowserDns ? state : "未启用";
             quicState.Text = !supported ? "不支持此启动模式" : app.DisableQuic ? state : "未启用";
-            rtcState.ForeColor = supported && PrivacyProtection.WebRtcRequested(app) ? palette.Accent : palette.TextMuted;
-            dnsState.ForeColor = supported && app.RestrictBrowserDns ? palette.Accent : palette.TextMuted;
-            quicState.ForeColor = supported && app.DisableQuic ? palette.Accent : palette.TextMuted;
-            edit.Enabled = !running && !active() && !dashboard.ScreenshotPrivacy;
+            Color enabledColor = pending ? palette.Warning : palette.Accent;
+            rtcState.ForeColor = supported && PrivacyProtection.WebRtcRequested(app) ? enabledColor : palette.TextMuted;
+            dnsState.ForeColor = supported && app.RestrictBrowserDns ? enabledColor : palette.TextMuted;
+            quicState.ForeColor = supported && app.DisableQuic ? enabledColor : palette.TextMuted;
+            edit.Enabled = !running && !sessionRunning && !pending && !dashboard.ScreenshotPrivacy;
             probe.Enabled = !running && PrivacyProtection.WebRtcRequested(app) && BrowserPrivacyProbe.Supports(app);
-            clear.Enabled = !running && !active();
+            clear.Enabled = !running && !sessionRunning && !pending;
             logs.Enabled = !running && !dashboard.ScreenshotPrivacy;
             screenshot.Enabled = !running;
         }
