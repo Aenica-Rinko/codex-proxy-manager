@@ -17,6 +17,7 @@ namespace CodexProxyManager
         public string Executable { get; set; }
         public string LaunchMode { get; set; }
         public string ProfileId { get; set; }
+        public bool? Enabled { get; set; }
         // Missing in old settings: request the WebRTC restriction on the next launch.
         public bool? LimitWebRtc { get; set; }
         public bool RestrictBrowserDns { get; set; }
@@ -39,6 +40,14 @@ namespace CodexProxyManager
     {
         internal const int ExtraProcessTextLimit = 4096;
         internal const string InAppMode = "in-app";
+        internal const string AppIsolation = "app-isolation";
+        internal const string SystemProxy = "system-proxy";
+
+        internal static string ValidateProxyMode(string mode)
+        {
+            if (mode == AppIsolation || mode == SystemProxy) return mode;
+            throw new InvalidDataException("请选择有效的代理工作模式。");
+        }
 
         internal static bool UsesInAppProxy(ManagedApplication app)
         { return app != null && app.Id != "codex" && app.LaunchMode == InAppMode; }
@@ -77,6 +86,10 @@ namespace CodexProxyManager
             settings.Applications.RemoveAll(delegate(ManagedApplication app) { return app == null; });
             if (!settings.Applications.Exists(delegate(ManagedApplication app) { return app.Id == settings.ActiveApplicationId; }))
                 settings.ActiveApplicationId = "codex";
+            bool migrateEnabled = settings.Applications.All(app => !app.Enabled.HasValue);
+            bool migrateMode = settings.ProxyMode == null;
+            if (migrateMode) settings.ProxyMode = AppIsolation;
+            ValidateProxyMode(settings.ProxyMode);
             foreach (ManagedApplication app in settings.Applications)
             {
                 if (app.Id == "codex")
@@ -88,6 +101,9 @@ namespace CodexProxyManager
                 if (!String.IsNullOrEmpty(app.ProfileId) && settings.Profiles != null &&
                     !settings.Profiles.Exists(delegate(ProxyProfileDefinition profile) { return profile.Id == app.ProfileId; }))
                     app.ProfileId = null;
+                if (migrateEnabled) app.Enabled = app.Id == settings.ActiveApplicationId;
+                if (migrateMode && app.Id == settings.ActiveApplicationId && !String.IsNullOrEmpty(app.ProfileId))
+                    settings.ActiveProfileId = app.ProfileId; // Preserve the old effective profile during migration.
             }
         }
 
@@ -229,18 +245,147 @@ namespace CodexProxyManager
             }
             if (target == null || managed.Count == 0) throw MissingRules();
 
-            string main = Path.GetFileName(full);
-            string directory = Path.GetDirectoryName(full).TrimEnd('\\') + "\\";
-            string pathPredicate = "PROCESS-PATH-REGEX,(?i)^" + RegexLiteral(directory) + @".*\.exe$";
             var replacement = new List<string>();
             if (app.IncludeAppDirectoryChildren)
                 foreach (string protectedName in ProtectedNames) replacement.Add("PROCESS-NAME," + protectedName + ",DIRECT");
+            AppendApplicationRules(replacement, target, app, full);
+
+            // Only rewrite recognized YAML scalars; preserve the untouched text (including comments and node topology).
+            return RewriteRuleLines(lines, managed, replacement);
+        }
+
+        internal static string BuildSessionConfig(string yaml, IList<ManagedApplication> applications, string proxyMode)
+        {
+            ValidateProxyMode(proxyMode);
+            var enabled = (applications ?? new List<ManagedApplication>()).Where(app => app != null && app.Enabled == true).ToArray();
+            if (proxyMode == AppIsolation && enabled.Length == 0)
+                throw new InvalidOperationException("应用隔离模式至少需要启用一个应用。请在“管理应用”中勾选后重试。");
+            var doc = new YamlStream();
+            using (var input = new StringReader(yaml)) doc.Load(input);
+            var root = doc.Documents.Count == 1 ? doc.Documents[0].RootNode as YamlMappingNode : null;
+            YamlNode rulesNode;
+            var rules = root != null && root.Children.TryGetValue(new YamlScalarNode("rules"), out rulesNode)
+                ? rulesNode as YamlSequenceNode : null;
+            if (rules == null || rules.Children.Count == 0 || !Equal((rules.Children.Last() as YamlScalarNode ?? new YamlScalarNode("")).Value, "MATCH,DIRECT"))
+                throw MissingRules();
+            string[] lines = Regex.Split(yaml, "(?<=\n)");
+            var allRules = new SortedSet<int>();
+            var local = new List<string>();
+            string target = null;
+            foreach (YamlNode node in rules.Children)
+            {
+                var scalar = node as YamlScalarNode;
+                if (scalar == null || scalar.Value == null) throw MissingRules();
+                int start = checked((int)scalar.Start.Line - 1);
+                if (scalar.End.Line != scalar.Start.Line || start < 0 || start >= lines.Length ||
+                    !Regex.IsMatch(lines[start], @"\A[ ]*-[ \t]+") || !allRules.Add(start)) throw MissingRules();
+                Match proxy = LegacyProxyRule.Match(scalar.Value);
+                if (proxy.Success)
+                {
+                    string next = proxy.Groups[2].Value;
+                    if (next.Any(Char.IsControl) || next.Trim().Length == 0 ||
+                        (target != null && !String.Equals(target, next, StringComparison.Ordinal))) throw MissingRules();
+                    target = next;
+                }
+                if (StandardLocalRule(scalar.Value)) local.Add(scalar.Value);
+            }
+            if (target == null) throw MissingRules();
+            var output = new List<string>();
+            foreach (string protectedName in ProtectedNames) output.Add("PROCESS-NAME," + protectedName + ",DIRECT");
+            output.AddRange(local);
+            if (proxyMode == SystemProxy)
+            {
+                output.Add("GEOSITE,cn,DIRECT");
+                output.Add("GEOIP,CN,DIRECT");
+            }
+            else
+            {
+                foreach (ManagedApplication app in enabled)
+                {
+                    Validate(app);
+                    if (app.Id == "codex")
+                    {
+                        AppendScopedRules(output, target, "PROCESS-NAME,ChatGPT.exe");
+                        AppendScopedRules(output, target, "PROCESS-NAME,codex.exe");
+                    }
+                    else
+                    {
+                        string full = Path.GetFullPath(app.Executable);
+                        if (!IsRulePath(app.Executable) || !IsRulePath(full) || !PrivacyLog.SafePath(full))
+                            throw new ApplicationScopeException(true);
+                        AppendApplicationRules(output, target, app, full);
+                    }
+                }
+            }
+            output.Add("MATCH," + (proxyMode == SystemProxy ? target : "DIRECT"));
+            string result = RewriteRuleLines(lines, allRules, output.Distinct(StringComparer.OrdinalIgnoreCase));
+            var verified = new YamlStream();
+            using (var input = new StringReader(result)) verified.Load(input);
+            return result;
+        }
+
+        private static bool StandardLocalRule(string rule)
+        {
+            return Equal(rule, "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve") ||
+                Equal(rule, "IP-CIDR,10.0.0.0/8,DIRECT,no-resolve") ||
+                Equal(rule, "IP-CIDR,172.16.0.0/12,DIRECT,no-resolve") ||
+                Equal(rule, "IP-CIDR,192.168.0.0/16,DIRECT,no-resolve") ||
+                Equal(rule, "IP-CIDR6,::1/128,DIRECT,no-resolve");
+        }
+
+        internal static void ValidateCoreIsolation(string yaml, int port)
+        {
+            var stream = new YamlStream();
+            using (var reader = new StringReader(yaml)) stream.Load(reader);
+            var map = (YamlMappingNode)stream.Documents[0].RootNode;
+            if (!Equal(YamlValue(map, "mode"), "rule") || !Equal(YamlValue(map, "allow-lan"), "false") ||
+                !Equal(YamlValue(map, "find-process-mode"), "strict") ||
+                YamlValue(map, "mixed-port") != port.ToString(CultureInfo.InvariantCulture)) throw UnsafeCore();
+            string bind = YamlValue(map, "bind-address");
+            if (!String.IsNullOrEmpty(bind) && bind != "127.0.0.1") throw UnsafeCore();
+            foreach (string key in new[] { "port", "socks-port", "redir-port", "tproxy-port", "external-controller-tls",
+                "external-controller-unix", "external-controller-pipe", "external-controller", "routing-mark", "interface-name" })
+            {
+                string value = YamlValue(map, key);
+                if (!String.IsNullOrEmpty(value) && value != "0") throw UnsafeCore();
+            }
+            foreach (string key in new[] { "dns", "tun", "iptables" })
+            {
+                YamlNode node;
+                if (map.Children.TryGetValue(new YamlScalarNode(key), out node) &&
+                    (!(node is YamlMappingNode) || ((YamlMappingNode)node).Children.ContainsKey(new YamlScalarNode("<<")) ||
+                    !Equal(YamlValue((YamlMappingNode)node, "enable") ?? "false", "false")))
+                    throw UnsafeCore();
+            }
+            foreach (string key in new[] { "listeners", "inbounds", "tunnels", "<<" })
+                if (map.Children.ContainsKey(new YamlScalarNode(key))) throw UnsafeCore();
+        }
+
+        private static string YamlValue(YamlMappingNode map, string key)
+        {
+            YamlNode node;
+            if (!map.Children.TryGetValue(new YamlScalarNode(key), out node)) return null;
+            var scalar = node as YamlScalarNode;
+            if (scalar == null) throw UnsafeCore();
+            return scalar.Value;
+        }
+
+        private static InvalidDataException UnsafeCore()
+        { return new InvalidDataException("代理档案包含非预期监听器或系统网络功能，请用管理器重新生成档案。"); }
+
+        private static void AppendApplicationRules(List<string> replacement, string target, ManagedApplication app, string full)
+        {
+            string main = Path.GetFileName(full);
+            string directory = Path.GetDirectoryName(full).TrimEnd('\\') + "\\";
+            string pathPredicate = "PROCESS-PATH-REGEX,(?i)^" + RegexLiteral(directory) + @".*\.exe$";
             AppendScopedRules(replacement, target, "PROCESS-NAME," + main, "PROCESS-PATH-REGEX,(?i)^" + RegexLiteral(full) + "$");
             foreach (string name in app.ExtraProcessNames)
                 if (!Equal(name, main)) AppendScopedRules(replacement, target, "PROCESS-NAME," + name, pathPredicate);
             if (app.IncludeAppDirectoryChildren) AppendScopedRules(replacement, target, pathPredicate);
+        }
 
-            // Only rewrite recognized YAML scalars; preserve the untouched text (including comments and node topology).
+        private static string RewriteRuleLines(string[] lines, SortedSet<int> managed, IEnumerable<string> replacement)
+        {
             string prefix = Regex.Match(lines[managed.Min], @"\A[ ]*-[ \t]+").Value;
             string newline = lines[managed.Min].EndsWith("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
             var result = new StringBuilder();

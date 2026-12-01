@@ -1,8 +1,8 @@
 # Architecture
 
-Codex Proxy Manager is a Windows application-scoped proxy manager. It owns the
-application lifecycle and routing policy while delegating proxy protocols to a
-replaceable backend.
+Codex Proxy Manager is a Windows multi-application proxy manager. It owns the
+local core lifecycle and routing policy, delegates proxy protocols to Mihomo,
+and launches clients only on an explicit request.
 
 ## Current components
 
@@ -12,21 +12,22 @@ replaceable backend.
 - Dashboard polling runs on one background worker at a time, with copied controller credentials and revision checks before UI updates; stopped/switched sessions discard stale results. Health-check results also require the original session/node. "Entry available" is not an end-to-end login claim.
 - `LocalControllerTransport`: shared loopback-only GET/PUT/DELETE transport; no inherited proxy or redirects, response cap, connection/read timeout and total wall-clock abort deadline.
 - `UiTheme` / `UiCardPanel` / `UiButton` / `UiComboBox`: unified semantic dark/light design token palette (`ThemePalette`), Bento-style rounded containers, and native keyboard/accessibility controls shared across the dashboard and all modal dialogs.
-- `SessionCoordinator` / `TrafficMeter`: explicit session lifecycle phase (`Idle`/`Starting`/`Active`/`Stopping`/`Exiting`), single-flight operation gating, revision invalidation, periodic tick counters, and cumulative-to-rate traffic sampling extracted from `ManagerContext`.
+- `SessionCoordinator` / `TrafficMeter`: explicit core lifecycle, including `CleanupPending`; single-flight operation gating, revision invalidation, and cumulative-to-rate traffic sampling.
 - `ApplicationProcesses` / `ApplicationProcessesForm`: read-only exact-path process scanning and user-confirmed snapshot termination with PID + start-time + full-path re-verification and self/core protection.
 - `PrivacyCenterForm`: live configuration/request state, screenshot masking, bounded log actions, explicit local browser behavior test.
 - `PrivacyLog`: fixed event output only, size/age rotation, exact non-recursive log cleanup.
 - `BrowserPrivacyProbe`: Chrome/Edge-only temporary profiles, loopback HTTP/STUN fixtures, bounded local CDP requests; never attach to the user's current browser or claim global leak protection.
 - `ManagerContext`: UI/tray orchestration, user actions and revision-checked presentation; no core Process ownership, YAML session preparation or node REST implementation.
-- `ProxySessionService`: owns the core, application launch/resume, private session config/state, scoped stale-core cleanup and watchdog startup. Stop is idempotent and deletes only state matching this service's owned session; idle services do not erase unknown sessions.
-- `RecoveryWatchdog`: separate recovery component, preserving executable/start-time/session-token checks.
+- `ProxySessionService`: owns the core, explicit launch requests, private configuration snapshot, and recovery journal. Core startup does not depend on any client process. Loss of the core prompts cleanup; application exit does not.
+- `SystemProxyLease` / `ISystemProxyAdapter`: journaled handover of the three Windows manual proxy/PAC values, with an in-memory adapter for unit tests.
+- `RecoveryWatchdog`: shares the locked recovery pathway and validates the session token and core identity. A failed restore leaves the journal for the next manager.
 - `ControllerClient` / `IControllerClient`: immutable loopback endpoint/secret pair and injectable read/write boundary over the existing bounded transport.
 - `NodeControlService` / `NodeHealthPolicy`: catalog parsing, selector policy, copied delay snapshots, split core/node operations and per-node consecutive failure tracking. A missing explicitly configured selector is an error, not permission to control another group.
 - `DashboardPoller`: single-flight background collection with no Form/control references; the UI adapter still checks revisions before displaying results.
 - `ProcessProxyLauncher`: installed MSIX package discovery and direct executable launch with Electron proxy flags plus child-only proxy environment variables.
-- `RunningApplication`: bounded read-only WMI inspection of the exact executable's main processes; Windows argument parsing checks the same loopback proxy, bypass and privacy switches. Compatible Chromium/Electron sessions resume only the core, without target launch/termination. Raw process command lines stay in memory and are never logged or saved. Environment mode, unknown evidence, alternate proxy sources and mismatches fail closed.
+- `RunningApplication`: bounded read-only Chromium argument inspection or native exact-executable validation. Already-running apps are not replaced. Raw process command lines stay in memory and are never logged or saved; environment-mode configuration cannot be verified from a running process.
 - `PrivacyProtection`: per-app optional launch restrictions for WebRTC, browser host resolution and QUIC. Requests are not enforcement guarantees; Electron may ignore WebRTC switches. No global policies or firewall rules are written.
-- `ApplicationConfiguration`: backward-compatible app registry, per-app profile bindings, executable validation and process-scoped session configuration.
+- `ApplicationConfiguration`: backward-compatible app enablement, executable validation, merged process scope, and an independent system-proxy routing template.
 - `ApplicationManagerForm`: app onboarding, edit, removal, and selection UI.
 - `UiTheme` / `UiChrome`: native DWM theme with legacy fallback, shared fonts, owned vector icon handles, themed lists and public-only shell notifications. Dashboard gestures use the same node identity and operation guards as the regular buttons.
 - `Diagnostics`: read-only state collection, process-filtered connection counts, bounded local API reads, and allowlisted report messages.
@@ -37,7 +38,7 @@ replaceable backend.
 - `ProfileManagerForm`: multi-profile selection and source onboarding.
 - `ProviderConfigFactory`: HTTP subscriptions and file-backed URI/Base64 providers.
 - `ManagerContext` automation: provider refresh, group delay ranking, current-node health checks, and failover after three consecutive failures.
-- Split controller plane: traffic statistics and connection resets stay on the bundled Codex-only core, while node operations may target a user-selected local Mihomo-compatible API.
+- Split controller plane: traffic statistics and connection resets stay on the managed core, while node operations may target a user-selected local Mihomo-compatible API.
 - Bundled core: an unmodified Mihomo executable controlled through its local API.
 
 All private profiles, logs, runtime state, and mutable core data live under:
@@ -48,45 +49,39 @@ All private profiles, logs, runtime state, and mutable core data live under:
 
 The source directory contains only templates and immutable application assets.
 
-## v0.6 isolation boundary
+## v2.1 core and routing
 
-Normal sessions never enable a Windows system proxy or change global environment
-variables. The manager passes `--proxy-server` to the installed Codex executable
-and HTTP(S)/ALL_PROXY to its child environment. Existing routing profiles remain
-unchanged. Other independently started apps retain their existing network path.
-This is environment/launch scoping, not transparent interception of arbitrary
-applications: a child ignoring proxy variables is not forcibly intercepted.
+One local core shares a single current profile across all enabled clients. Legacy
+settings without an enablement list select the old active application, and its
+effective profile becomes the global profile. Migration is read-only until a
+configuration change is saved. Known process rules are generated into a private
+YAML snapshot; the original nodes, groups and provider configuration are not
+rewritten. The session copy refuses additional listeners and enabled TUN/DNS.
 
-New state files identify `NetworkMode: process`. All restore paths skip registry
-writes for these sessions. Only legacy sessions may restore a previously saved
-system proxy, conditional on the current endpoint still belonging to this manager.
-The emergency script follows the same distinction. Stopping the local core does
-not remove proxy arguments from an already running Codex. v0.11.1 can resume the
-core for matching Chromium/Electron launches without restarting the target, even
-after reopening the manager. Switching to direct, changing privacy flags or
-attaching to an ordinary launch still requires a restart. This is endpoint
-resumption, not runtime proxy injection; arguments are evidence of requested
-configuration, not proof of application behavior.
+- **Application isolation (default):** guard Mihomo and the manager, preserve
+  local/CN bypasses, merge enabled-app scopes, and terminate with `MATCH,DIRECT`.
+  Custom main processes match executable name plus exact full path. Opt-in
+  directory scopes authorize the tree, not a parent PID. No Windows proxy or
+  global environment setting is changed for this mode.
+- **System proxy (explicit opt-in):** use the same loopback listener and protect
+  the core/manager, route CN direct, and apply the profile's selected policy to
+  remaining system-proxy traffic. No TUN, WinHTTP or automatic proxy discovery
+  is managed. The enablement list restricts launch requests, not system traffic.
 
-Regression tests exercise child environment inheritance, actual isolated Mihomo
-startup/shutdown, unchanged Windows Internet Settings, crash cleanup, and stale
-watchdog ownership. Full Codex/Store/game co-existence needs interactive validation.
+Only after an authenticated controller and local data listener are ready does the
+system-proxy mode journal the previous `ProxyEnable`, `ProxyServer`, and
+`AutoConfigURL` and write the temporary settings. A named per-journal mutex
+serializes the manager and watchdog. Rollback checks current ownership, leaves
+external changes intact, and restores the endpoint last so interrupted writes
+are retryable. If the registry is restored but the WinINet refresh fails, a
+persisted marker lets the next retry refresh without rewriting the values.
+`CleanupPending` blocks starts and changes until cleanup succeeds. Legacy
+emergency scripts refuse to modify these newer journals.
 
-## Application sessions (v0.7 onward)
-
-v0.7 supports one selected application per session. Each application can bind a
-profile or follow the manager's active profile. Missing app fields in v0.6 settings
-normalize to the built-in Codex entry; profile data is retained. Settings writes
-use a same-directory temporary file and atomic replacement.
-
-For custom applications, only standard Codex process names inside the YAML rules
-block are replaced in a per-user session copy. Nodes, provider content and original
-profiles are preserved. The copy is removed after a normal stop. Codex continues
-to use its original configuration. No system proxy fallback is available.
-
-The selected executable must support Chromium proxy switches or environment
-proxies. Unrelated helper executable names are not automatically routed, and this
-does not provide transparent interception of games or UWP applications.
+Client launches and core starts are separate actions. Chromium gets process-local
+flags and environment, environment mode gets only child variables, and native
+clients must configure their own SOCKS5/HTTP endpoint. Neither a running process
+nor a ready listener proves the app is using the proxy.
 
 ## v0.8 diagnostics boundary
 
@@ -161,7 +156,7 @@ UnitOnly tests omit installed-Codex and core-dependent integration; the complete
 test mode retains those checks. Earlier releases have passed hosted CI; a new
 local revision is not validated there until its own run passes. The project's original source is GPL-3.0-only,
 attributed to Rinko; third-party licenses remain separate. Public distribution
-remains gated by RELEASE_CHECKLIST.md; v2.0.0 is an unsigned manager-only package.
+remains gated by RELEASE_CHECKLIST.md; v2.1.0 is an unsigned manager-only package.
 
 ## v2.0 WebView2 shell
 

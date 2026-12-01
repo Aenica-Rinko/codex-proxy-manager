@@ -139,6 +139,12 @@ button[aria-pressed=true] {border-color:var(--accent);color:var(--accent);}
 .app-browser-options[data-native="true"] .toggle input:disabled::after {background:var(--sub);}
 .in-app-entry {align-items:end;}
 .in-app-entry .field {flex:1 1 190px;}
+.mode-controls {align-items:end;}
+#toolbar-mode {max-inline-size:none;}
+.launcher-list {display:grid;gap:7px;}
+.launcher-row {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;}
+.launcher-row strong {flex:1 1 130px;min-width:0;overflow-wrap:anywhere;}
+.list .app-list-entry {display:grid;gap:3px;overflow-wrap:anywhere;}
 .node-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
 .node-tile {border:1px solid var(--line);background:var(--raised);padding:12px;border-radius:8px;display:grid;gap:8px;overflow-wrap:anywhere;}
 .node-name {background:transparent;border-color:transparent;text-align:left;overflow-wrap:anywhere;max-width:100%;}

@@ -10,6 +10,9 @@ namespace CodexProxyManager
     internal static class RecoveryWatchdog
     {
         internal static void Run(string[] args)
+        { Run(args, new WindowsSystemProxyAdapter()); }
+
+        internal static void Run(string[] args, ISystemProxyAdapter adapter)
         {
             if (args == null || args.Length < 5) return;
             int managerPid;
@@ -17,12 +20,12 @@ namespace CodexProxyManager
             if (!Int32.TryParse(args[1], out managerPid) || !Int32.TryParse(args[2], out corePid)) return;
             string statePath = args[3];
             string logPath = args[4];
-            if (args.Length >= 6 && !String.IsNullOrWhiteSpace(args[5])) Program.ManagedProxy = args[5];
             try
             {
                 if (!File.Exists(statePath)) return;
                 ProxyState owned = Program.ReadState(statePath);
                 if (owned.CorePid != corePid || (args.Length >= 7 && owned.SessionId != args[6])) return;
+                if (owned.ManagerPid > 0 && owned.ManagerPid != managerPid) return;
                 while (IsProcessRunning(managerPid, owned.ManagerStartUtcTicks))
                 {
                     // A normal stop removes the session state before the manager exits.
@@ -30,18 +33,19 @@ namespace CodexProxyManager
                     if (!File.Exists(statePath) || !OwnsSession(Program.ReadState(statePath), owned)) return;
                     Thread.Sleep(1000);
                 }
-                if (!File.Exists(statePath) || !OwnsSession(Program.ReadState(statePath), owned)) return;
-                Program.AppendLog(logPath, "Watchdog detected an unexpected manager exit.");
-                try { Program.RestoreProxy(Program.ReadState(statePath), logPath); }
-                catch (Exception ex) { Program.AppendLog(logPath, "Watchdog restore error: " + ex.Message); }
-                try
+                SessionRecoveryLock.Run(statePath, delegate
                 {
-                    using (Process core = Process.GetProcessById(corePid))
-                        ProcessIdentity.TryTerminate(core, owned.CoreExecutablePath, owned.CoreStartUtcTicks);
-                }
-                catch { }
-                try { if (File.Exists(statePath) && OwnsSession(Program.ReadState(statePath), owned)) File.Delete(statePath); } catch { }
-                Program.AppendLog(logPath, "Watchdog cleanup finished.");
+                    if (!File.Exists(statePath)) return;
+                    var current = Program.ReadState(statePath);
+                    if (!OwnsSession(current, owned)) return;
+                    Program.AppendLog(logPath, "Watchdog detected an unexpected manager exit.");
+                    // On failure keep the journal and core for the next manager's CleanupPending retry.
+                    Program.RestoreProxy(current, logPath, adapter, delegate { Program.WriteState(statePath, current); });
+                    StopRecordedCore(current, current.CoreExecutablePath);
+                    ProxySessionService.DeleteSessionFile(Path.Combine(Path.GetDirectoryName(statePath), "session-config.yaml"));
+                    ProxySessionService.DeleteSessionFile(statePath);
+                    Program.AppendLog(logPath, "Watchdog cleanup finished.");
+                });
             }
             catch (Exception ex) { Program.AppendLog(logPath, "Watchdog error: " + ex.Message); }
         }
@@ -52,7 +56,25 @@ namespace CodexProxyManager
                 String.Equals(current.SessionId, owned.SessionId, StringComparison.Ordinal);
         }
 
-        private static bool IsProcessRunning(int pid, long startTicks)
+        internal static void StopRecordedCore(ProxyState state, string expectedPath)
+        {
+            if (state.CorePid <= 0 || state.CoreStartUtcTicks <= 0 || String.IsNullOrEmpty(expectedPath) ||
+                String.IsNullOrEmpty(state.CoreExecutablePath) || !PrivacyLog.SafePath(expectedPath) ||
+                !String.Equals(Path.GetFullPath(expectedPath), Path.GetFullPath(state.CoreExecutablePath), StringComparison.OrdinalIgnoreCase) ||
+                !String.Equals(Path.GetFileName(expectedPath), "mihomo.exe", StringComparison.OrdinalIgnoreCase)) return;
+            Process core;
+            try { core = Process.GetProcessById(state.CorePid); } catch (ArgumentException) { return; }
+            using (core)
+            {
+                if (core.HasExited || core.StartTime.ToUniversalTime().Ticks != state.CoreStartUtcTicks ||
+                    !String.Equals(core.MainModule.FileName, Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase)) return;
+                if (!ProcessIdentity.TryTerminate(core, expectedPath, state.CoreStartUtcTicks) && !core.HasExited)
+                    throw new IOException("无法核实残留核心已停止。");
+                ProxySessionService.ConfirmCoreExited(delegate { return core.WaitForExit(5000); });
+            }
+        }
+
+        internal static bool IsProcessRunning(int pid, long startTicks)
         {
             try
             {

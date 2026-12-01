@@ -21,6 +21,7 @@ namespace CodexProxyManager
         private readonly Action<Action<ManagerSettings>> change;
         private readonly Action<ProfileDraft> add;
         private readonly Func<Action, Task> groupChange;
+        private readonly Func<string, Task<string>> launch;
         private readonly ProfileService profiles;
         private readonly ReviewedProcessCache processes = new ReviewedProcessCache();
         private readonly UiOperation operation = new UiOperation();
@@ -31,11 +32,11 @@ namespace CodexProxyManager
 
         internal WebUiActions(WebUiShellForm host, string project, string root, Func<StartupProfile> startup,
             Func<NodeControlService> nodeService, Func<DiagnosticInput> diagnostic, Action<Action<ManagerSettings>> change,
-            Action<ProfileDraft> add, Func<Action, Task> groupChange)
+            Action<ProfileDraft> add, Func<Action, Task> groupChange, Func<string, Task<string>> launch)
         {
             this.host = host; this.project = project; this.root = root; this.startup = startup;
             this.nodeService = nodeService; this.diagnostic = diagnostic; this.change = change; this.add = add;
-            this.groupChange = groupChange; profiles = new ProfileService(project, root);
+            this.groupChange = groupChange; this.launch = launch; profiles = new ProfileService(project, root);
             host.ScreenshotEnabled += ClearPrivate;
             host.Disposed += delegate { ClearPrivate(); operation.Dispose(); };
         }
@@ -49,6 +50,12 @@ namespace CodexProxyManager
             WebUiBridge bridge = host.Bridge;
             RegisterAppConfiguration(bridge, () => profiles.Read(), () => startup().ProfileId, change,
                 () => selectedExecutable, delegate { selectedExecutable = null; ClearProcesses(); });
+            RegisterAppLaunch(bridge, launch);
+            bridge.AddAsync("apps.status", async delegate
+            {
+                var snapshot = startup().Applications;
+                return await Task.Run(() => AppStatuses(snapshot));
+            }, true);
             bridge.Add("apps.pickExe", delegate
             {
                 selectedExecutable = Pick("应用程序 (*.exe)|*.exe", "选择应用程序");
@@ -238,6 +245,12 @@ namespace CodexProxyManager
             Action<Action<ManagerSettings>> change, Func<string> pickedExecutable, Action afterSave)
         {
             bridge.Add("configuration.get", delegate { return Configuration(read(), activeProfile()); }, true);
+            bridge.Add("settings.proxyMode", delegate(RpcArgs args)
+            {
+                string mode = ApplicationConfiguration.ValidateProxyMode(args.Text("mode", 16));
+                change(value => value.ProxyMode = mode);
+                return null;
+            }, true, idle: true, work: true);
             bridge.Add("apps.save", delegate(RpcArgs args)
             {
                 string id = args.Text("id", 128, true);
@@ -264,9 +277,7 @@ namespace CodexProxyManager
                         app.ExtraProcessNames = ApplicationConfiguration.ParseExtraProcessNames(
                             args.Text("extraProcessNames", ApplicationConfiguration.ExtraProcessTextLimit, true));
                     }
-                    string profile = args.Text("profile", 128, true);
-                    if (profile.Length != 0 && !value.Profiles.Exists(p => p.Id == profile)) throw new InvalidDataException();
-                    app.ProfileId = profile;
+                    if (args.Has("enabled")) app.Enabled = args.Flag("enabled");
                     app.LimitWebRtc = args.Flag("rtc"); app.RestrictBrowserDns = args.Flag("dns"); app.DisableQuic = args.Flag("quic");
                     if (app.Id != "codex" && !PrivacyLog.SafePath(app.Executable)) throw new IOException();
                     ApplicationConfiguration.Validate(app);
@@ -276,6 +287,26 @@ namespace CodexProxyManager
             }, true, idle: true, work: true);
         }
 
+        internal static void RegisterAppLaunch(WebUiBridge bridge, Func<string, Task<string>> launch)
+        {
+            bridge.AddAsync("apps.launch", async delegate(RpcArgs args)
+            {
+                if (!args.Only("id")) throw new InvalidDataException();
+                return await launch(args.Text("id", 128));
+            }, true, active: true, work: true);
+        }
+
+        private static object AppStatuses(IEnumerable<ManagedApplication> apps)
+        {
+            return (apps ?? new ManagedApplication[0]).Where(app => app.Enabled == true).Select(app =>
+            {
+                string status;
+                try { status = ApplicationConfiguration.IsRunning(app) ? "检测到进程" : "未检测到进程"; }
+                catch { status = "未能核实"; }
+                return new { id = app.Id, status };
+            }).ToArray();
+        }
+
         internal static void SetActiveApplication(ManagerSettings value, string id)
         {
             if (!value.Applications.Exists(item => item.Id == id)) throw new InvalidDataException();
@@ -283,10 +314,10 @@ namespace CodexProxyManager
         }
         private static object Configuration(ManagerSettings value, string activeProfile)
         {
-            return new { appId = value.ActiveApplicationId, profileId = activeProfile,
+            return new { appId = value.ActiveApplicationId, profileId = activeProfile, proxyMode = value.ProxyMode,
                 fastest = value.AutoSelectFastest, failover = value.AutoFailover,
                 apps = value.Applications.Select(app => new { id = app.Id, name = app.Name, executable = app.Executable ?? "",
-                    mode = app.LaunchMode, rtc = app.LimitWebRtc != false, dns = app.RestrictBrowserDns, quic = app.DisableQuic, profile = app.ProfileId ?? "",
+                    mode = app.LaunchMode, enabled = app.Enabled == true, rtc = app.LimitWebRtc != false, dns = app.RestrictBrowserDns, quic = app.DisableQuic,
                     includeAppDirectoryChildren = app.IncludeAppDirectoryChildren, extraProcessNames = app.ExtraProcessNames ?? new List<string>() }).ToArray(),
                 profiles = value.Profiles.Select(p => new { id = p.Id, name = p.Name, kind = p.Kind }).ToArray() };
         }
@@ -305,14 +336,28 @@ namespace CodexProxyManager
             string appId = "sample", profileId = "basic";
             var value = new ManagerSettings {
                 Applications = new List<ManagedApplication> {
-                    new ManagedApplication { Id = "sample", Name = "示例应用", LaunchMode = "chromium" },
-                    new ManagedApplication { Id = "env", Name = "示例命令行工具", LaunchMode = "environment" },
-                    new ManagedApplication { Id = "native", Name = "示例原生客户端", LaunchMode = ApplicationConfiguration.InAppMode } },
+                    new ManagedApplication { Id = "sample", Name = "示例应用", LaunchMode = "chromium", Enabled = true },
+                    new ManagedApplication { Id = "env", Name = "示例命令行工具", LaunchMode = "environment", Enabled = false },
+                    new ManagedApplication { Id = "native", Name = "示例原生客户端", LaunchMode = ApplicationConfiguration.InAppMode, Enabled = true } },
                 Profiles = new List<ProxyProfileDefinition> {
                     new ProxyProfileDefinition { Id = "basic", Name = "示例档案", Kind = "local-file" },
                     new ProxyProfileDefinition { Id = "local", Name = "回环档案", Kind = "local-upstream" } } };
             value.ActiveApplicationId = appId;
+            value.ProxyMode = ApplicationConfiguration.AppIsolation;
+            host.SetWorkMode(value.ProxyMode, 2);
             bridge.Add("configuration.get", delegate { return Configuration(value, profileId); }, true);
+            bridge.Add("apps.status", delegate { return new[] { new { id = "sample", status = "检测到进程" }, new { id = "native", status = "未检测到进程" } }; }, true);
+            RegisterAppLaunch(bridge, id =>
+            {
+                if (!value.Applications.Any(app => app.Id == id && app.Enabled == true)) throw new InvalidOperationException();
+                return Task.FromResult("预览：未运行任何真实应用。");
+            });
+            bridge.Add("settings.proxyMode", delegate(RpcArgs args)
+            {
+                value.ProxyMode = ApplicationConfiguration.ValidateProxyMode(args.Text("mode", 16));
+                host.SetWorkMode(value.ProxyMode, 2);
+                return null;
+            }, true, idle: true, work: true);
             bridge.Add("apps.activate", delegate(RpcArgs args)
             {
                 appId = args.Text("id", 128); SetActiveApplication(value, appId);
@@ -348,5 +393,6 @@ namespace CodexProxyManager
             });
             bridge.Add("settings.components", delegate { return new { mihomo = false, geosite = false, geoip = false }; });
         }
+
     }
 }

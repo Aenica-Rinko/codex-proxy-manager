@@ -63,7 +63,6 @@ namespace CodexProxyManager
     // revision invalidation, and periodic tick counters.
     internal sealed class SessionCoordinator
     {
-        internal const int MissingTargetAutoStopTicks = 4;
         internal const int CatalogRefreshTickInterval = 5;
         internal const int HealthCheckTickInterval = 30;
 
@@ -71,9 +70,8 @@ namespace CodexProxyManager
         private SessionPhase phase = SessionPhase.Idle;
         private bool busy;
         private bool coreReachable;
-        private bool sawTarget;
+        private bool hadActiveSession;
         private int revision;
-        private int missingTargetTicks;
         private int dashboardTicks;
         private int healthCheckTicks;
         private int healthCheckRunning;
@@ -151,8 +149,7 @@ namespace CodexProxyManager
             lock (gate)
             {
                 phase = SessionPhase.Active;
-                sawTarget = true;
-                missingTargetTicks = 0;
+                hadActiveSession = true;
                 coreReachable = true;
                 busy = false;
             }
@@ -175,12 +172,11 @@ namespace CodexProxyManager
             }
             lock (gate)
             {
-                bool wasActive = sawTarget;
+                bool wasActive = hadActiveSession;
                 Interlocked.Increment(ref revision);
                 if (phase != SessionPhase.Exiting) phase = SessionPhase.Idle;
                 coreReachable = false;
-                sawTarget = false;
-                missingTargetTicks = 0;
+                hadActiveSession = false;
                 dashboardTicks = 0;
                 healthCheckTicks = 0;
                 return wasActive;
@@ -198,16 +194,6 @@ namespace CodexProxyManager
                     phase = SessionPhase.CleanupPending;
                     coreReachable = false;
                 }
-            }
-        }
-
-        internal bool RecordTargetPresence(bool running)
-        {
-            lock (gate)
-            {
-                if (phase != SessionPhase.Active || !sawTarget) return false;
-                if (running) { missingTargetTicks = 0; return false; }
-                return ++missingTargetTicks >= MissingTargetAutoStopTicks;
             }
         }
 

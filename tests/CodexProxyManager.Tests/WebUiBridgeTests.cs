@@ -110,25 +110,54 @@ namespace CodexProxyManager
                 () => null, delegate { });
             var args = new Dictionary<string, object> {
                 { "id", "fixture" }, { "name", "Fixture" }, { "usePickedExe", false }, { "launchMode", "in-app" },
-                { "profile", "" }, { "rtc", true }, { "dns", false }, { "quic", false },
+                { "profile", "" }, { "enabled", true }, { "rtc", true }, { "dns", false }, { "quic", false },
                 { "includeAppDirectoryChildren", true }, { "extraProcessNames", "language_server.exe, LANGUAGE_SERVER.EXE\r\nplugin.exe" }
             };
             Func<string, object, Task> rpc = (method, data) => bridge.Receive(Origin, codec.Serialize(new { id = 1, method = method, @params = data }));
+            int launches = 0;
+            WebUiActions.RegisterAppLaunch(bridge, id =>
+            {
+                if (!store.Read().Applications.Any(app => app.Id == id && app.Enabled == true)) throw new InvalidOperationException();
+                launches++;
+                return Task.FromResult("应用启动已请求");
+            });
+            await rpc("apps.launch", new { id = "fixture" });
+            Check(latest.Contains("\"ok\":false") && launches == 0, "Idle launch accepted");
             await rpc("apps.save", args);
             Check(latest.Contains("\"ok\":true"), "Real apps.save rejected scoped settings");
             var saved = store.Read().Applications.Find(app => app.Id == "fixture");
-            Check(saved.LaunchMode == "in-app" && saved.IncludeAppDirectoryChildren &&
+            Check(saved.LaunchMode == "in-app" && saved.Enabled == true && saved.IncludeAppDirectoryChildren &&
                 saved.ExtraProcessNames.SequenceEqual(new[] { "language_server.exe", "plugin.exe" }),
                 "Real apps.save did not persist native mode and normalized scope");
             await rpc("configuration.get", new { });
             Check(latest.Contains("\"mode\":\"in-app\"") && latest.Contains("\"includeAppDirectoryChildren\":true") &&
                 latest.Contains("\"extraProcessNames\":[\"language_server.exe\",\"plugin.exe\"]"),
                 "Real configuration.get did not project native mode and scope controls");
+            await rpc("settings.proxyMode", new { mode = "not-a-mode" });
+            Check(latest.Contains("\"ok\":false") && store.Read().ProxyMode == "app-isolation", "Unknown proxy mode saved");
+            await rpc("settings.proxyMode", new { mode = "system-proxy" });
+            Check(latest.Contains("\"ok\":true") && store.Read().ProxyMode == "system-proxy", "Idle mode switch not persisted");
+            phase = SessionPhase.Active;
+            await rpc("settings.proxyMode", new { mode = "app-isolation" });
+            Check(latest.Contains("\"ok\":false") && store.Read().ProxyMode == "system-proxy", "Active mode switch accepted");
+            await rpc("apps.launch", new { id = "nonexistent", path = exe });
+            Check(latest.Contains("\"ok\":false") && launches == 0, "Unconfigured ID accepted");
+            await rpc("apps.launch", new { id = "fixture" });
+            Check(latest.Contains("\"ok\":true") && launches == 1, "Active launch denied");
+            privacy = true;
+            await rpc("apps.launch", new { id = "fixture" });
+            Check(latest.Contains("截图") && launches == 1, "Privacy guard accepted launch");
+            privacy = false;
+            phase = SessionPhase.Idle;
             args["extraProcessNames"] = "MIHOMO.exe";
             await rpc("apps.save", args);
             Check(latest.Contains("\"ok\":false") && latest.Contains("附加子进程最多") &&
                 store.Read().Applications.Find(app => app.Id == "fixture").ExtraProcessNames.Count == 2, "Protected name changed existing settings");
             phase = SessionPhase.CleanupPending;
+            await rpc("apps.launch", new { id = "fixture" });
+            Check(latest.Contains("\"ok\":false") && launches == 1, "Pending cleanup accepted launch");
+            await rpc("settings.proxyMode", new { mode = "app-isolation" });
+            Check(latest.Contains("清理未完成") && store.Read().ProxyMode == "system-proxy", "Pending cleanup accepted mode change");
             await rpc("apps.save", args);
             Check(latest.Contains("\"ok\":false") && latest.Contains("清理未完成"), "CleanupPending guard lost from actual apps.save");
             privacy = true;
@@ -270,12 +299,12 @@ namespace CodexProxyManager
                         while (await core.ExecuteScriptAsync("document.querySelector('#rail-state').textContent.includes('模拟运行')") != "true" && ++tries < 35)
                             await Task.Delay(200);
                         Check(tries < 35, "Embedded WebView2 did not complete handshake");
-                        for (int i = 0; i < 20 && await core.ExecuteScriptAsync("document.querySelectorAll('.hero select option').length >= 4") != "true"; i++)
+                        for (int i = 0; i < 20 && await core.ExecuteScriptAsync("document.querySelectorAll('.hero select option').length >= 2 && document.querySelectorAll('.launcher-row').length === 2") != "true"; i++)
                             await Task.Delay(150);
-                        Check(await core.ExecuteScriptAsync("document.querySelectorAll('#navigation button').length === 6 && !!document.querySelector('canvas') && document.querySelectorAll('.metric').length === 4 && document.querySelector('.graph-note').textContent.includes('采样') && document.querySelectorAll('.hero select option').length >= 4") == "true", "Overview or chart/configuration projection not rendered");
+                        Check(await core.ExecuteScriptAsync("document.querySelectorAll('#navigation button').length === 6 && !!document.querySelector('canvas') && document.querySelectorAll('.metric').length === 4 && document.querySelector('.graph-note').textContent.includes('采样') && document.querySelectorAll('.hero select option').length >= 2 && document.querySelectorAll('.launcher-row').length === 2") == "true", "Overview or chart/configuration projection not rendered");
                         Check(await core.ExecuteScriptAsync("document.querySelectorAll('.metric strong')[0].textContent === '0 B/s' && !document.querySelector('.graph-note').textContent.includes('当前 0 B/s')") == "true",
                             "Empty preview tick erased a seeded sample");
-                        Check(await core.ExecuteScriptAsync("document.title.startsWith('连接概览') && !document.querySelector('.toolbar-context').textContent.includes('连接概览') && document.getElementById('toolbar-endpoint').textContent === '127.0.0.1:17890' && document.getElementById('toolbar-app').textContent === '示例应用' && document.getElementById('toolbar-profile').textContent === '示例档案'") == "true",
+                        Check(await core.ExecuteScriptAsync("document.title.startsWith('连接概览') && !document.querySelector('.toolbar-context').textContent.includes('连接概览') && document.getElementById('toolbar-endpoint').textContent === '127.0.0.1:17890' && document.getElementById('toolbar-mode').textContent.includes('已启用 2 个应用') && document.getElementById('toolbar-profile').textContent === '示例档案'") == "true",
                             "Context toolbar did not replace the duplicate heading");
                         Check(await core.ExecuteScriptAsync("document.querySelector('.quick-current h3').textContent === 'Test-fixture-node' && document.querySelector('.quick-current .protocol-tag').textContent === 'Hysteria2' && document.querySelector('.quick-current .good').textContent === '88 ms' && !Array.from(document.querySelector('.quick-actions select').options).some(o => o.text === 'Test-fixture-node')") == "true",
                             "Quick switch duplicated the current node or lost its metadata");
@@ -286,11 +315,29 @@ namespace CodexProxyManager
                         Check(await core.ExecuteScriptAsync("(() => { const canvas = document.querySelector('canvas'); const pen = canvas.getContext('2d'); const arc = pen.arc; let calls = 0; pen.arc = function(...args) { calls++; return arc.apply(this, args); }; const rect = canvas.getBoundingClientRect(); try { canvas.dispatchEvent(new PointerEvent('pointermove', {clientX:rect.left + canvas.clientWidth*.73, clientY:rect.top+50})); } finally { pen.arc = arc; } return calls === 2 && document.querySelector('.graph-note').textContent.startsWith('↓'); })()") == "true",
                             "Hover did not paint both samples");
                         checks += 6;
+                        Check(await core.ExecuteScriptAsync("document.querySelector('.mode-controls fieldset').disabled && Array.from(document.querySelectorAll('.launcher-row button')).every(b => !b.disabled) && document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth + 1") == "true",
+                            "Active quick launcher/mode actions invalid or overflowing");
+                        await core.ExecuteScriptAsync("document.querySelector('.launcher-row button').click()");
+                        await Task.Delay(250);
+                        Check(await core.ExecuteScriptAsync("document.querySelector('#toast').textContent.includes('未运行任何真实应用')") == "true", "Quick launch RPC did not respond");
+                        checks += 2;
                         await Capture(core, scratch, "overview");
                         await core.ExecuteScriptAsync("document.querySelector('canvas').dispatchEvent(new PointerEvent('pointerleave')); document.querySelector('.hero .primary').click()");
                         await Task.Delay(1050);
                         Check(await core.ExecuteScriptAsync("document.querySelector('.hero-card').dataset.indicator === 'Stopped' && document.querySelector('.graph-note').textContent.endsWith('0 B/s / 0 B/s')") == "true",
                             "A legitimate stopped preview zero was discarded");
+                        await core.ExecuteScriptAsync("document.querySelector('input[name=proxy-mode][value=system-proxy]').click(); document.querySelector('.mode-controls > button').click()");
+                        Check(await core.ExecuteScriptAsync("document.querySelector('#confirmation').open && document.querySelector('#toolbar-mode').textContent.includes('应用隔离')") == "true",
+                            "System mode switched without confirmation");
+                        await core.ExecuteScriptAsync("document.querySelector('#confirmation').close('accept')");
+                        await Task.Delay(280);
+                        Check(await core.ExecuteScriptAsync("document.querySelector('#toolbar-mode').textContent === '系统代理' && document.querySelectorAll('.launcher-row').length === 0") == "true",
+                            "System mode switch left app launcher or stale status");
+                        await core.ExecuteScriptAsync("document.querySelector('input[name=proxy-mode][value=app-isolation]').click(); document.querySelector('.mode-controls > button').click()");
+                        await Task.Delay(280);
+                        Check(await core.ExecuteScriptAsync("document.querySelector('#toolbar-mode').textContent.includes('应用隔离') && document.querySelectorAll('.launcher-row').length === 2 && document.querySelector('.launcher-row button').disabled") == "true",
+                            "Switching back did not restore an inactive read-only launcher");
+                        checks += 3;
                         await core.ExecuteScriptAsync("document.querySelector('.hero .primary').click()");
                         await Task.Delay(200);
                         checks++;
@@ -302,6 +349,9 @@ namespace CodexProxyManager
                                 "View navigation or keyboard focus failed: " + i);
                             if (i == 2)
                             {
+                                Check(await core.ExecuteScriptAsync("document.querySelector('#view .list').textContent.includes('已启用') && document.querySelector('input[aria-describedby=app-enabled-help]').checked && document.querySelector('#view').scrollWidth <= document.querySelector('#view').clientWidth + 1") == "true",
+                                    "Apps enabled state not rendered or view overflowed");
+                                checks++;
                                 Check(await core.ExecuteScriptAsync("document.querySelector('#view .list').textContent.includes('示例应用') && document.querySelector('#app-process-scope-help').textContent.includes('language_server.exe') && document.querySelector('textarea[aria-describedby=app-process-scope-help]').disabled && !document.querySelector('input[aria-describedby=app-process-scope-help]').checked && document.querySelector('#in-app-proxy-guide').hidden") == "true",
                                     "Chromium scope controls or native guide visibility incorrect in preview");
                                 await core.ExecuteScriptAsync("Array.from(document.querySelectorAll('#view .list button')).find(b => b.textContent.includes('示例原生客户端')).click()");
@@ -352,7 +402,7 @@ namespace CodexProxyManager
                         await Task.Delay(300);
                         Check(await core.ExecuteScriptAsync("!document.querySelector('#private-banner').hidden && !document.body.textContent.includes('Test-fixture-node')") == "true",
                             "Screenshot privacy did not update rendered UI");
-                        Check(await core.ExecuteScriptAsync("document.getElementById('toolbar-entry').hidden && document.getElementById('toolbar-endpoint').textContent === '' && document.getElementById('toolbar-app').textContent === '应用已隐藏' && document.getElementById('toolbar-profile').textContent === '档案已隐藏'") == "true",
+                        Check(await core.ExecuteScriptAsync("document.getElementById('toolbar-entry').hidden && document.getElementById('toolbar-endpoint').textContent === '' && document.getElementById('toolbar-mode').textContent.includes('应用隔离') && document.getElementById('toolbar-profile').textContent === '档案已隐藏'") == "true",
                             "Screenshot privacy leaked toolbar context");
                         checks += 3;
                         core.Navigate("https://example.com/");

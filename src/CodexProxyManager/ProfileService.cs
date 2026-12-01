@@ -41,14 +41,9 @@ namespace CodexProxyManager
         }
         internal static void Activate(ManagerSettings value, string id)
         {
+            ApplicationConfiguration.Normalize(value);
             if (!value.Profiles.Exists(item => item.Id == id)) throw new InvalidDataException();
             value.ActiveProfileId = id;
-            FollowActiveProfile(value);
-        }
-        internal static void FollowActiveProfile(ManagerSettings value)
-        {
-            ApplicationConfiguration.Normalize(value);
-            value.Applications.Find(app => app.Id == value.ActiveApplicationId).ProfileId = null;
         }
         internal static void Delete(ManagerSettings value, string id)
         {

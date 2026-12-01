@@ -132,6 +132,8 @@ namespace CodexProxyManager
             if (!(value is bool)) throw new ArgumentException();
             return (bool)value;
         }
+        internal bool Has(string key) { return args.ContainsKey(key); }
+        internal bool Only(string key) { return args.Count == 1 && args.ContainsKey(key); }
     }
 
     internal sealed class ReviewedProcessCache

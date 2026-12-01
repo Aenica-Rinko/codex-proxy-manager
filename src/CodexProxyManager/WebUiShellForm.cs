@@ -179,11 +179,21 @@ namespace CodexProxyManager
             catch (COMException) { Fail(); }
         }
 
+        private string workMode = ApplicationConfiguration.AppIsolation;
+        private int enabledAppCount;
+        internal void SetWorkMode(string mode, int enabled)
+        {
+            workMode = mode ?? ApplicationConfiguration.AppIsolation;
+            enabledAppCount = enabled;
+            bridge.Snapshot(Snapshot());
+        }
+
         private object Snapshot()
         {
             return new { version = AppInfo.DisplayVersion, active = active, busy = busy, pending = pending, status = status,
                 preview = preview, privacy = ScreenshotPrivacy, app = ScreenshotPrivacy ? "当前应用" : app,
                 profile = ScreenshotPrivacy ? "当前档案" : profile, endpoint = ScreenshotPrivacy ? "" : endpoint,
+                proxyMode = workMode, enabledAppCount = enabledAppCount,
                 node = ScreenshotPrivacy ? (current == null ? "—" : "当前节点") : (current ?? "—"),
                 indicator = indicator.ToString(), preferences = preferences };
         }

@@ -19,6 +19,7 @@ namespace CodexProxyManager
         public List<ProxyProfileDefinition> Profiles { get; set; }
         public string ActiveApplicationId { get; set; }
         public List<ManagedApplication> Applications { get; set; }
+        public string ProxyMode { get; set; }
     }
 
     public sealed class ProxyProfileDefinition
@@ -35,6 +36,8 @@ namespace CodexProxyManager
     internal sealed class StartupProfile
     {
         internal ManagedApplication Application { get; set; }
+        internal IList<ManagedApplication> Applications { get; set; }
+        internal string ProxyMode { get; set; }
         internal string ProjectRoot { get; set; }
         internal string UserDataRoot { get; set; }
         internal string LogsDirectory { get; set; }
@@ -94,7 +97,7 @@ namespace CodexProxyManager
             ValidateSettings(settings);
             ManagedApplication application = settings.Applications.Find(delegate(ManagedApplication item)
             { return item.Id == settings.ActiveApplicationId; });
-            ProxyProfileDefinition profile = ApplicationConfiguration.ResolveProfile(settings, application);
+            ProxyProfileDefinition profile = settings.Profiles.Find(item => item.Id == settings.ActiveProfileId);
             if (profile == null) throw new InvalidDataException("找不到当前启用的代理档案。");
 
             string configPath = ResolveUserPath(userRoot, profile.ConfigFile);
@@ -104,6 +107,8 @@ namespace CodexProxyManager
             return new StartupProfile
             {
                 Application = application,
+                Applications = settings.Applications.AsReadOnly(),
+                ProxyMode = settings.ProxyMode,
                 ProjectRoot = projectRoot,
                 UserDataRoot = userRoot,
                 LogsDirectory = Path.Combine(userRoot, "logs"),

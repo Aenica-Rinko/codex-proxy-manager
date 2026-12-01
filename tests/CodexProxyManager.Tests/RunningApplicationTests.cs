@@ -56,6 +56,7 @@ namespace CodexProxyManager
 
         internal static void TestProcessScope(string scratch)
         {
+            TestMultiApplicationRules(scratch);
             string folder = Path.Combine(scratch, "rule-scope");
             var app = ScopeApp(folder);
             string install = Path.GetDirectoryName(app.Executable);
@@ -122,6 +123,87 @@ namespace CodexProxyManager
                 "Directory opt-out still grants directory-wide scope");
             Assert(ApplicationConfiguration.BuildSessionConfig(template, ApplicationConfiguration.DefaultApplication()) == template, "Built-in Codex rules changed");
             Console.WriteLine("PASS process scope: legacy defaults, bounded names, shared roots, exact main and extra directory guards, protected processes, CN rules and YAML");
+        }
+
+        private static ManagedApplication[] MultiFixture(string root)
+        {
+            var antigravity = ScopeApp(root);
+            antigravity.Id = "antigravity"; antigravity.Enabled = true;
+            var codex = ApplicationConfiguration.DefaultApplication();
+            codex.Enabled = true;
+            string folder = Path.Combine(root, "Telegram Desktop");
+            Directory.CreateDirectory(folder);
+            string path = Path.Combine(folder, "Telegram.exe");
+            using (File.Open(path, FileMode.CreateNew)) { }
+            var telegram = new ManagedApplication { Id = "telegram", Name = "Telegram", LaunchMode = ApplicationConfiguration.InAppMode,
+                Enabled = true, Executable = path };
+            return new[] { codex, antigravity, telegram,
+                new ManagedApplication { Id = "disabled", Name = "Not selected", LaunchMode = "invalid", Executable = "unrelated.exe", Enabled = false } };
+        }
+
+        internal static void WriteMultiAppFixtures(string root)
+        {
+            var apps = MultiFixture(root);
+            string template = MihomoConfigFactory.BuildLocalUpstream("http", "127.0.0.1", 17888, "", "", 17890);
+            foreach (string mode in new[] { ApplicationConfiguration.AppIsolation, ApplicationConfiguration.SystemProxy })
+            {
+                string generated = ApplicationConfiguration.BuildSessionConfig(template, apps, mode);
+                ApplicationConfiguration.ValidateCoreIsolation(generated, 17890);
+                using (var writer = new StreamWriter(File.Open(Path.Combine(root, mode + ".yaml"), FileMode.CreateNew)))
+                    writer.Write(generated);
+            }
+            Console.WriteLine("PASS wrote two production multi-application and system-proxy YAML fixtures");
+        }
+
+        private static void TestMultiApplicationRules(string scratch)
+        {
+            var apps = MultiFixture(Path.Combine(scratch, "multi-app-scope"));
+            string template = MihomoConfigFactory.BuildLocalUpstream("http", "127.0.0.1", 17888, "", "", 17890);
+            var all = apps.Concat(new[] { apps[1] }).ToArray();
+            string yaml = ApplicationConfiguration.BuildSessionConfig(template, all, ApplicationConfiguration.AppIsolation);
+            var rules = Rules(yaml);
+            Assert(rules[0] == "PROCESS-NAME,mihomo.exe,DIRECT" && rules[1] == "PROCESS-NAME,CodexProxyManager.exe,DIRECT" &&
+                rules.Last() == "MATCH,DIRECT" && !rules.Any(rule => rule.Contains("unrelated.exe")) &&
+                rules.Distinct(StringComparer.OrdinalIgnoreCase).Count() == rules.Length, "Merged rules lost scope, top guard, deduplication or fallback");
+            var names = new[] { "ChatGPT.exe", "codex.exe", "Test App.exe", "language_server.exe", "Telegram.exe" };
+            int previous = 1;
+            foreach (string name in names)
+            {
+                int index = Array.FindIndex(rules, rule => rule.Contains("PROCESS-NAME," + name) && rule.Contains("GEOSITE,cn"));
+                Assert(index > previous && rules[index + 1].Contains("GEOIP,CN") && rules[index + 2].EndsWith(",Codex Proxy",
+                    StringComparison.Ordinal), "CN or process order changed for " + name);
+                previous = index;
+            }
+            Assert(rules.Any(rule => rule.StartsWith("PROCESS-PATH-REGEX,(?i)^", StringComparison.Ordinal)), "No independent directory rule");
+            var system = Rules(ApplicationConfiguration.BuildSessionConfig(template, new ManagedApplication[0], ApplicationConfiguration.SystemProxy));
+            Assert(system.Take(2).SequenceEqual(rules.Take(2)) && system.Skip(system.Length - 3).SequenceEqual(
+                new[] { "GEOSITE,cn,DIRECT", "GEOIP,CN,DIRECT", "MATCH,Codex Proxy" }) &&
+                !system.Skip(2).Any(rule => rule.Contains("PROCESS-")), "System proxy depended on app allowlist or lost default route");
+            bool rejected = false;
+            try { ApplicationConfiguration.BuildSessionConfig(template, new[] { apps[3] }, ApplicationConfiguration.AppIsolation); }
+            catch (InvalidOperationException) { rejected = true; }
+            Assert(rejected, "Empty application list started isolation");
+            ApplicationConfiguration.ValidateCoreIsolation(yaml, 17890);
+            foreach (string unsafeYaml in new[] { yaml.Replace("allow-lan: false", "allow-lan: true"), yaml + "\ntun:\n  enable: true\n",
+                yaml + "\nlisteners: []\n", yaml.Replace("mixed-port: 17890", "mixed-port: 9000") })
+            {
+                rejected = false;
+                try { ApplicationConfiguration.ValidateCoreIsolation(unsafeYaml, 17890); }
+                catch (InvalidDataException) { rejected = true; }
+                Assert(rejected, "Profile attempted to change local listener or system networking");
+            }
+            string settingsPath = Path.Combine(scratch, "multi-app-legacy.json");
+            string old = "{\"ActiveApplicationId\":\"telegram\",\"ActiveProfileId\":\"default\",\"Profiles\":[{\"Id\":\"default\"},{\"Id\":\"bound\"}]," +
+                "\"Applications\":[{\"Id\":\"codex\"},{\"Id\":\"telegram\",\"LaunchMode\":\"in-app\",\"ProfileId\":\"bound\"}]}";
+            File.WriteAllText(settingsPath, old);
+            var migrated = StartupConfiguration.ReadSettings(settingsPath);
+            Assert(migrated.ProxyMode == ApplicationConfiguration.AppIsolation && migrated.ActiveProfileId == "bound" &&
+                migrated.Applications.Single(app => app.Enabled == true).Id == "telegram" && File.ReadAllText(settingsPath) == old,
+                "Legacy migration changed settings on disk or lost the effective app/profile");
+            foreach (var app in migrated.Applications) app.Enabled = false;
+            StartupConfiguration.WriteSettings(settingsPath, migrated);
+            Assert(StartupConfiguration.ReadSettings(settingsPath).Applications.All(app => app.Enabled == false), "Explicit all-disabled selection was remigrated");
+            Console.WriteLine("PASS multi-app YAML: safe legacy migration, exact scope, rule merging/deduplication, system CN fallback and protected listener");
         }
 
         internal static void Run(string scratch)

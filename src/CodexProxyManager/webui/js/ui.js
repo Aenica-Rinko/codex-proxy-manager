@@ -28,6 +28,20 @@ export function input(type, value = '', placeholder = '') {
   const node = el('input'); node.type = type; node.value = value; node.placeholder = placeholder; return node;
 }
 export function field(label, control) { return add(el('label', 'field'), el('span', '', label), control); }
+export function segmented(label, name, choices, change) {
+  const controls = choices.map(({ id, name: text }) => {
+    const radio = input('radio', id);
+    radio.name = name;
+    radio.addEventListener('change', () => { if (radio.checked) change(radio.value); });
+    return { radio, item: add(el('label', 'segment'), radio, el('span', '', text)) };
+  });
+  const group = add(el('fieldset', 'segment-group'), el('legend', '', label),
+    add(el('div', 'segment-track'), ...controls.map(({ item }) => item)));
+  return { group, update(value, disabled) {
+    group.disabled = disabled;
+    for (const { radio } of controls) radio.checked = radio.value === value;
+  } };
+}
 export function toggle(label, checked, change, disabled = false) {
   const box = input('checkbox'); box.checked = checked; box.disabled = disabled; box.setAttribute('role', 'switch');
   if (change) box.addEventListener('change', () => change(box.checked));

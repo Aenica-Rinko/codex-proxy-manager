@@ -1,4 +1,4 @@
-import { el, add, button, icon, brandMark, popup, emptyConfig } from './ui.js';
+import { el, add, button, icon, brandMark, popup, emptyConfig, confirmAction } from './ui.js';
 import { startPalette } from '../components/command-palette.js';
 import { overview } from '../views/overview.js';
 import { nodes } from '../views/nodes.js';
@@ -13,7 +13,7 @@ let sequence = 0;
 let generation = 0;
 const ctx = {
   state: { busy: true, status: '正在连接界面' }, readiness: {}, traffic: {}, nodes: [], history: [],
-  config: emptyConfig(), page: 0, rpc, notify, redraw, navigate, reloadConfig, savePreferences,
+  config: emptyConfig(), page: 0, rpc, notify, redraw, navigate, reloadConfig, savePreferences, changeProxyMode, launchApp,
 };
 const pages = [
   ['连接概览', 'M3 11l9-8 9 8M5 10v10h14V10M10 20v-6h4v6', overview],
@@ -26,7 +26,7 @@ const pages = [
 const nav = document.querySelector('#navigation');
 const view = document.querySelector('#view');
 const rail = document.querySelector('#rail-state');
-const toolbarApp = document.querySelector('#toolbar-app');
+const toolbarMode = document.querySelector('#toolbar-mode');
 const toolbarProfile = document.querySelector('#toolbar-profile');
 const toolbarEntry = document.querySelector('#toolbar-entry');
 const toolbarEndpoint = document.querySelector('#toolbar-endpoint');
@@ -37,7 +37,8 @@ let palette;
 let toastTimer;
 
 function updateToolbar(state) {
-  toolbarApp.textContent = state.privacy ? '应用已隐藏' : state.app || '未选择';
+  toolbarMode.textContent = state.proxyMode === 'system-proxy' ? '系统代理' :
+    '应用隔离（已启用 ' + (state.enabledAppCount || 0) + ' 个应用）';
   toolbarProfile.textContent = state.privacy ? '档案已隐藏' : state.profile || '未选择';
   const endpoint = state.privacy ? '' : state.endpoint || '';
   toolbarEndpoint.textContent = endpoint;
@@ -94,6 +95,19 @@ async function savePreferences(changes) {
   const next = { ...ctx.state.preferences, ...changes };
   try { await rpc('settings.save', next); }
   catch (error) { notify(error.message); }
+}
+async function changeProxyMode(mode) {
+  if (ctx.state.privacy || ctx.state.active || ctx.state.pending || ctx.state.busy || mode === ctx.state.proxyMode) return;
+  if (mode === 'system-proxy' && !await confirmAction('系统代理模式在启动后会接管 Windows 代理。遵循系统代理的其他软件也可能受影响。确定切换工作模式？')) return;
+  try { await rpc('settings.proxyMode', { mode }); await reloadConfig(); }
+  catch (error) { notify(error.message); }
+}
+async function launchApp(id) {
+  if (ctx.state.privacy || !ctx.state.active || ctx.state.pending || ctx.state.busy) return;
+  try {
+    const result = await rpc('apps.launch', { id });
+    if (!ctx.state.privacy) notify(result);
+  } catch (error) { notify(error.message); }
 }
 function redraw(focus = false) {
   mounted?.dispose?.();

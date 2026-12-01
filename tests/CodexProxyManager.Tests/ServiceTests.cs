@@ -29,6 +29,7 @@ namespace CodexProxyManager
 
         internal static void Run(string scratch)
         {
+            TestSystemProxy(scratch);
             var core = new FixtureClient { Reader = delegate { return Json("{\"downloadTotal\":42,\"uploadTotal\":7,\"connections\":[{},{}]}"); } };
             var external = new FixtureClient { Reader = delegate(string path)
             {
@@ -105,12 +106,6 @@ namespace CodexProxyManager
             Check(!coordinator.TryBeginStop(out opRev), "overlapping stop allowed while starting");
             coordinator.CompleteStartSuccess();
             Check(coordinator.IsActive && !coordinator.IsBusy && coordinator.CoreReachable, "start completion");
-            for (int i = 0; i < SessionCoordinator.MissingTargetAutoStopTicks - 1; i++)
-                Check(!coordinator.RecordTargetPresence(false), "premature auto stop");
-            Check(coordinator.RecordTargetPresence(true) == false, "target presence did not reset counter");
-            for (int i = 0; i < SessionCoordinator.MissingTargetAutoStopTicks - 1; i++)
-                Check(!coordinator.RecordTargetPresence(false), "auto stop counter did not restart");
-            Check(coordinator.RecordTargetPresence(false), "missing target did not trigger auto stop");
             Check(coordinator.TryEnterHealthCheck() && !coordinator.TryEnterHealthCheck(), "overlapping health check allowed");
             coordinator.ExitHealthCheck();
             Check(coordinator.TryEnterHealthCheck(), "health check lock not released");
@@ -140,7 +135,7 @@ namespace CodexProxyManager
                     !coordinator.CoreReachable, "cleanup failure reported idle or healthy");
                 Check(!coordinator.TryBeginStart(out opRev) && !coordinator.TryBeginOperation(false, true, out opRev) &&
                     !coordinator.TryBeginOperation(true, false, out opRev) && !coordinator.TryBeginOperation(false, false, out opRev) &&
-                    !coordinator.ShouldTriggerHealthCheck(true) && !coordinator.RecordTargetPresence(false),
+                    !coordinator.ShouldTriggerHealthCheck(true),
                     "pending cleanup allowed configuration, start, write, or automatic retry");
                 if (operation == "exit")
                 {
@@ -189,6 +184,97 @@ namespace CodexProxyManager
             Check(meter.PreviousDownloadTotal == 0 && meter.PreviousUploadTotal == 0, "meter reset failed");
 
             Console.WriteLine("PASS services: selector policy, snapshot isolation, split-controller writes, failover boundary, single-flight polling, session coordinator, traffic meter and session ownership");
+        }
+
+        internal sealed class MemoryProxy : ISystemProxyAdapter
+        {
+            internal SystemProxySnapshot Values = new SystemProxySnapshot();
+            internal string Fail;
+            internal int Refreshes;
+            public SystemProxySnapshot Read()
+            { return new SystemProxySnapshot { Enabled = Values.Enabled, Server = Values.Server, Pac = Values.Pac }; }
+            private void Demand(string name) { if (Fail == name) throw new IOException("fixture denied " + name); }
+            public void SetServer(string value) { Demand("server"); Values.Server = value; }
+            public void SetPac(string value) { Demand("pac"); Values.Pac = value; }
+            public void SetEnabled(int? value) { Demand("enable"); Values.Enabled = value; }
+            public void Refresh() { Demand("refresh"); Refreshes++; }
+        }
+
+        private static void TestSystemProxy(string scratch)
+        {
+            const string endpoint = "127.0.0.1:27899";
+            string root = Path.Combine(scratch, "system-proxy-memory");
+            Directory.CreateDirectory(root);
+            string journal = Path.Combine(root, "manager-state.json"), log = Path.Combine(root, "manager.log");
+            var memory = new MemoryProxy { Values = new SystemProxySnapshot { Server = "fixture:8080", Pac = "fixture.pac" } };
+            var prior = memory.Read();
+            var state = new ProxyState { NetworkMode = "process", CorePid = Int32.MaxValue };
+            Action persist = delegate { Program.WriteState(journal, state); };
+            SystemProxyLease.Apply(memory, state, endpoint, persist);
+            Check(memory.Values.Enabled == 1 && memory.Values.Server == endpoint && memory.Values.Pac == null, "System activation did not set manual proxy");
+            var saved = Program.ReadState(journal);
+            Check(saved.NetworkMode == "system" && saved.ManagedProxyServer == endpoint && saved.ProxyEnableMissing &&
+                saved.ProxyServer == prior.Server && saved.AutoConfigURL == prior.Pac && memory.Refreshes == 1, "System backup lost old values");
+            Program.RestoreProxy(saved, log, memory, () => Program.WriteState(journal, saved));
+            Check(memory.Read().Matches(prior) && memory.Refreshes == 2, "System restore did not preserve absence/PAC");
+
+            foreach (string changed in new[] { "server", "enable", "pac" })
+            {
+                state = new ProxyState { NetworkMode = "process" };
+                SystemProxyLease.Apply(memory, state, endpoint, persist);
+                if (changed == "server") memory.Values.Server = "other:8080";
+                if (changed == "enable") memory.Values.Enabled = 0;
+                if (changed == "pac") memory.Values.Pac = "new.pac";
+                var external = memory.Read();
+                Program.RestoreProxy(state, log, memory, persist);
+                Check(memory.Values.Matches(external), "System restore clobbered external " + changed);
+                memory.Values = new SystemProxySnapshot { Enabled = prior.Enabled, Server = prior.Server, Pac = prior.Pac };
+            }
+
+            state = new ProxyState { NetworkMode = "process" };
+            memory.Fail = "enable";
+            bool failed = false;
+            try { SystemProxyLease.Apply(memory, state, endpoint, persist); }
+            catch (IOException) { failed = true; }
+            Check(failed && memory.Values.Server == endpoint && !Program.ReadState(journal).SystemProxyApplied, "No recoverable journal for interrupted apply");
+            memory.Fail = null;
+            Program.RestoreProxy(state, log, memory, persist);
+            Check(memory.Read().Matches(prior), "Interrupted operation did not roll back");
+
+            state = new ProxyState { NetworkMode = "process", CorePid = Int32.MaxValue };
+            SystemProxyLease.Apply(memory, state, endpoint, persist);
+            memory.Fail = "refresh";
+            int revision;
+            var coordinator = new SessionCoordinator();
+            var profile = new StartupProfile { ProjectRoot = root, CoreHome = root, ConfigPath = Path.Combine(root, "unused.yaml"),
+                StatePath = journal, ManagerLog = log, MixedPort = 27899, ControllerPort = 27900, ControllerSecret = "fixture" };
+            using (var session = new ProxySessionService(profile, memory))
+            {
+                Check(coordinator.TryBeginStop(out revision), "Cannot start session recovery");
+                failed = false;
+                try { coordinator.CompleteCleanup(session.Recover); }
+                catch (IOException) { failed = true; }
+                coordinator.EndOperation();
+                Check(failed && coordinator.Phase == SessionPhase.CleanupPending && File.Exists(journal) &&
+                    Program.ReadState(journal).SystemProxyRestoreStarted && memory.Read().Matches(prior), "Failed restore discarded retry state");
+                Check(!coordinator.TryBeginStart(out revision), "Failed restoration did not lock new sessions");
+                memory.Fail = null;
+                Check(coordinator.TryBeginStop(out revision), "Cannot retry system restore");
+                coordinator.CompleteCleanup(session.Stop);
+                coordinator.EndOperation();
+                Check(coordinator.Phase == SessionPhase.Idle && !File.Exists(journal), "System resume after cleanup failure did not succeed");
+            }
+
+            state = new ProxyState { NetworkMode = "process", CorePid = Int32.MaxValue };
+            SystemProxyLease.Apply(memory, state, endpoint, persist);
+            memory.Fail = "pac";
+            string[] args = { "--watchdog", Int32.MaxValue.ToString(), Int32.MaxValue.ToString(), journal, log, endpoint, state.SessionId };
+            RecoveryWatchdog.Run(args, memory);
+            Check(File.Exists(journal) && memory.Values.Server == endpoint, "Watchdog lost failed restore journal");
+            memory.Fail = null;
+            RecoveryWatchdog.Run(args, memory);
+            Check(!File.Exists(journal) && memory.Read().Matches(prior), "Watchdog did not restore system settings");
+            Console.WriteLine("PASS system proxy (memory only): backup, restore, external takeover, partial writes, CleanupPending and watchdog");
         }
     }
 }

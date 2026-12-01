@@ -8,7 +8,6 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
-using Microsoft.Win32;
 
 namespace CodexProxyManager
 {
@@ -21,6 +20,8 @@ namespace CodexProxyManager
         internal int MixedPort;
         internal bool SessionActive, CoreAlive, ApplicationRunning, CleanupPending, SetupRequired;
         internal string PrivacySummary;
+        internal ISystemProxyAdapter SystemProxy;
+        internal bool SystemMode;
     }
 
     internal sealed class DiagnosticRow
@@ -72,7 +73,11 @@ namespace CodexProxyManager
         }
 
         internal static DiagnosticInput ReadSavedInput(string projectRoot)
-        { return ReadSavedInput(projectRoot, StartupConfiguration.GetUserDataRoot()); }
+        {
+            var input = ReadSavedInput(projectRoot, StartupConfiguration.GetUserDataRoot());
+            if (!input.SetupRequired) input.SystemProxy = new WindowsSystemProxyAdapter();
+            return input;
+        }
 
         internal static DiagnosticInput ReadSavedInput(string projectRoot, string userRoot)
         {
@@ -84,7 +89,8 @@ namespace CodexProxyManager
                 return new DiagnosticInput { CorePath = corePath, CoreHome = Path.Combine(projectRoot, "runtime", "data"), SetupRequired = true };
             ManagerSettings settings = StartupConfiguration.ReadSettings(settingsPath);
             ManagedApplication application = settings.Applications.Find(delegate(ManagedApplication app) { return app.Id == settings.ActiveApplicationId; });
-            ProxyProfileDefinition profile = ApplicationConfiguration.ResolveProfile(settings, application);
+            ProxyProfileDefinition profile = settings.Profiles.Find(item => item.Id == settings.ActiveProfileId);
+            if (profile == null) throw new InvalidDataException("找不到当前代理档案。");
             string statePath = Path.Combine(userRoot, "manager-state.json");
             bool alive = false;
             if (File.Exists(statePath))
@@ -108,7 +114,8 @@ namespace CodexProxyManager
                 NodeSecret = external ? profile.NodeControllerSecret : settings.ControllerSecret,
                 GroupName = profile.ProxyGroupName, SessionActive = File.Exists(statePath), CoreAlive = alive,
                 ApplicationRunning = ApplicationConfiguration.IsRunning(application),
-                PrivacySummary = PrivacyProtection.Describe(application, alive && File.Exists(statePath)),
+                PrivacySummary = PrivacyProtection.Describe(application),
+                SystemMode = settings.ProxyMode == ApplicationConfiguration.SystemProxy,
                 ProcessNames = application.Id == "codex" ? new[] { "ChatGPT.exe", "codex.exe" } : new[] { Path.GetFileName(application.Executable) }
             };
         }
@@ -138,7 +145,7 @@ namespace CodexProxyManager
             {
                 if (!File.Exists(input.StatePath)) report.Add("STATE", input.SessionActive ? "注意" : "信息", "没有会话状态文件。");
                 else report.Add("STATE", "信息", Program.ReadState(input.StatePath).NetworkMode == "process" ?
-                    "状态文件为应用隔离模式，恢复时不会写入系统代理。" : "状态文件为旧版模式；仅报告，不自动执行恢复。");
+                    "状态文件为应用隔离模式，恢复时不会写入系统代理。" : "存在系统代理恢复记录；诊断只报告，不执行恢复。");
             }
             catch (Exception ex) { report.Add("STATE", "注意", Explain(ex)); }
             cancellation.ThrowIfCancellationRequested();
@@ -241,20 +248,23 @@ namespace CodexProxyManager
 
         private static void CheckSystemProxy(DiagnosticInput input, DiagnosticReport report)
         {
+            if (input.SystemProxy == null)
+            {
+                report.Add("SYSTEM_PROXY", "跳过", "未提供系统代理读取器；没有访问注册表。");
+                return;
+            }
             try
             {
-                using (var key = Registry.CurrentUser.OpenSubKey(Program.InternetSettings, false))
-                {
-                    if (key == null) throw new InvalidDataException();
-                    bool enabled = Convert.ToInt32(key.GetValue("ProxyEnable", 0)) != 0;
-                    string endpoint = Convert.ToString(key.GetValue("ProxyServer", ""));
-                    bool ours = enabled && endpoint == "127.0.0.1:" + input.MixedPort;
-                    bool pac = !String.IsNullOrEmpty(Convert.ToString(key.GetValue("AutoConfigURL", "")));
-                    report.Add("SYSTEM_PROXY", enabled || pac ? "注意" : "通过", ours ?
-                        "Windows 系统代理仍指向专用入口，可能是旧版残留或外部设置。诊断不会修改它。" : enabled || pac ?
-                        "检测到其他系统代理或 PAC 设置；它可能独立影响商店、游戏等应用。诊断不会修改它。" :
-                        "未配置启用的手动系统代理或 PAC 地址；此检查不检测 TUN/VPN 或自动发现代理。");
-                }
+                var snapshot = input.SystemProxy.Read();
+                bool enabled = snapshot.Enabled.GetValueOrDefault() != 0;
+                bool ours = enabled && snapshot.Server == "127.0.0.1:" + input.MixedPort;
+                bool pac = !String.IsNullOrEmpty(snapshot.Pac);
+                bool expected = ours && input.SystemMode && input.SessionActive && !input.CleanupPending;
+                report.Add("SYSTEM_PROXY", expected || (!enabled && !pac) ? "通过" : "注意", expected ?
+                    "系统代理模式下，Windows 手动代理已指向本地入口。" : ours ?
+                    "Windows 系统代理指向本地入口，可能存在残留或外部设置。诊断不会修改它。" : enabled || pac ?
+                    "检测到其他系统代理或 PAC 设置。诊断不会修改它。" :
+                    "未配置启用的手动系统代理或 PAC 地址；此检查不检测 TUN/VPN 或自动发现代理。");
             }
             catch (Exception ex) { report.Add("SYSTEM_PROXY", "注意", Explain(ex)); }
         }

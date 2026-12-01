@@ -16,7 +16,8 @@ namespace CodexProxyManager
         private readonly TextBox nameBox = new TextBox();
         private readonly TextBox executableBox = new TextBox();
         private readonly UiComboBox modeBox = new UiComboBox();
-        private readonly UiComboBox profileBox = new UiComboBox();
+        private readonly UiComboBox workModeBox = new UiComboBox();
+        private readonly CheckBox enabledBox = new CheckBox();
         private readonly UiButton browseButton;
         private readonly Label status;
         private readonly CheckBox webRtcBox = new CheckBox();
@@ -75,7 +76,7 @@ namespace CodexProxyManager
             });
             header.Controls.Add(new Label
             {
-                Text = "选择兼容应用并绑定独立代理档案；每次运行一个应用会话，Windows 系统代理保持原样。",
+                Text = "启用的应用共享当前代理档案。应用隔离不修改 Windows 代理；系统代理须手动选择。",
                 AutoSize = true,
                 Location = new Point(2, 40),
                 Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
@@ -91,22 +92,46 @@ namespace CodexProxyManager
             // Left Bento card: Application list
             var leftCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(16, 14, 16, 14), Margin = new Padding(0, 0, 12, 0) };
             leftCard.ApplyTheme(palette);
-            var leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            var leftLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+            leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             leftLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             leftLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            leftLayout.Controls.Add(FieldCaption("代理工作模式"), 0, 0);
+            workModeBox.ApplyTheme(palette);
+            workModeBox.Dock = DockStyle.Top;
+            workModeBox.Items.AddRange(new object[] { "应用隔离（默认）", "Windows 系统代理" });
+            workModeBox.SelectedIndex = settings.ProxyMode == ApplicationConfiguration.SystemProxy ? 1 : 0;
+            leftLayout.Controls.Add(workModeBox, 0, 1);
+            var modeHelp = FieldCaption("系统代理模式在启动时临时接管 Windows 代理。只影响遵循系统设置的应用。");
+            modeHelp.Font = UiTheme.BodyFont(8.5F, FontStyle.Regular);
+            leftLayout.Controls.Add(modeHelp, 0, 2);
+            var saveMode = MakeButton("保存工作模式", UiButtonRole.Secondary);
+            saveMode.Dock = DockStyle.Fill;
+            saveMode.Margin = new Padding(0, 2, 0, 7);
+            saveMode.Click += SaveWorkMode;
+            leftLayout.Controls.Add(saveMode, 0, 3);
             leftLayout.Controls.Add(new Label
             {
                 Text = "已配置应用",
                 Dock = DockStyle.Fill,
                 Font = UiTheme.HeadingFont(11F),
                 ForeColor = palette.TextPrimary
-            }, 0, 0);
+            }, 0, 4);
 
             apps.Dock = DockStyle.Fill;
+            apps.FormattingEnabled = true;
+            apps.Format += delegate(object sender, ListControlConvertEventArgs e)
+            {
+                var app = e.ListItem as ManagedApplication;
+                if (app != null) e.Value = (app.Enabled == true ? "已启用 · " : "未启用 · ") + app.Name;
+            };
             ((UiListBox)apps).ApplyTheme(palette);
             apps.Margin = new Padding(0, 6, 0, 10);
-            leftLayout.Controls.Add(apps, 0, 1);
+            leftLayout.Controls.Add(apps, 0, 5);
 
             var leftActions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
             leftActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
@@ -121,7 +146,7 @@ namespace CodexProxyManager
             deleteButton.Click += DeleteSelection;
             leftActions.Controls.Add(newButton, 0, 0);
             leftActions.Controls.Add(deleteButton, 1, 0);
-            leftLayout.Controls.Add(leftActions, 0, 2);
+            leftLayout.Controls.Add(leftActions, 0, 6);
             leftCard.Controls.Add(leftLayout);
             body.Controls.Add(leftCard, 0, 0);
 
@@ -178,15 +203,10 @@ namespace CodexProxyManager
             fields.Controls.Add(modeBox, 1, 2);
             fields.SetColumnSpan(modeBox, 2);
 
-            fields.Controls.Add(FieldCaption("代理档案"), 0, 3);
-            profileBox.Dock = DockStyle.Top;
-            profileBox.Margin = new Padding(0, 4, 0, 0);
-            profileBox.ApplyTheme(palette);
-            profileBox.Items.Add(new ProfileChoice { Name = "跟随当前代理档案" });
-            foreach (ProxyProfileDefinition profile in settings.Profiles)
-                profileBox.Items.Add(new ProfileChoice { Id = profile.Id, Name = profile.Name });
-            fields.Controls.Add(profileBox, 1, 3);
-            fields.SetColumnSpan(profileBox, 2);
+            fields.Controls.Add(FieldCaption("应用隔离"), 0, 3);
+            StyleCheck(enabledBox, "在应用隔离模式中启用此应用");
+            fields.Controls.Add(enabledBox, 1, 3);
+            fields.SetColumnSpan(enabledBox, 2);
             rightLayout.Controls.Add(fields, 0, 0);
 
             var privacyGroup = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 4, 0, 4) };
@@ -324,13 +344,6 @@ namespace CodexProxyManager
             RefreshList(settings.ActiveApplicationId);
         }
 
-        private sealed class ProfileChoice
-        {
-            internal string Id;
-            internal string Name;
-            public override string ToString() { return Name; }
-        }
-
         private Label FieldCaption(string text)
         {
             return new Label
@@ -385,6 +398,7 @@ namespace CodexProxyManager
             executableBox.ReadOnly = codex;
             browseButton.Enabled = !codex;
             modeBox.Enabled = !codex;
+            enabledBox.Checked = app != null && app.Enabled == true;
             modeBox.SelectedIndex = ApplicationConfiguration.UsesInAppProxy(app) ? 2 : app != null && app.LaunchMode == "environment" ? 1 : 0;
             webRtcBox.Checked = app == null || app.LimitWebRtc != false;
             dnsBox.Checked = app != null && app.RestrictBrowserDns;
@@ -394,14 +408,12 @@ namespace CodexProxyManager
             extraProcessNamesBox.Text = !codex && app != null && app.ExtraProcessNames != null ?
                 String.Join(Environment.NewLine, app.ExtraProcessNames) : "";
             UpdatePrivacyStatus();
-            profileBox.SelectedIndex = 0;
-            for (int i = 1; i < profileBox.Items.Count; i++)
-                if (app != null && ((ProfileChoice)profileBox.Items[i]).Id == app.ProfileId) profileBox.SelectedIndex = i;
             status.Text = app != null && app.Id == settings.ActiveApplicationId ? "当前应用：" + app.Name : "";
         }
 
         private void SaveSelection(object sender, EventArgs e)
         {
+            if (screenshotPrivacy()) return;
             var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
             string before = serializer.Serialize(settings);
             try
@@ -414,7 +426,8 @@ namespace CodexProxyManager
                     Name = nameBox.Text.Trim(),
                     Executable = previous != null && previous.Id == "codex" ? null : executableBox.Text.Trim(),
                     LaunchMode = SelectedLaunchMode(),
-                    ProfileId = ((ProfileChoice)profileBox.SelectedItem).Id,
+                    ProfileId = previous == null ? null : previous.ProfileId,
+                    Enabled = enabledBox.Checked,
                     LimitWebRtc = webRtcBox.Checked,
                     RestrictBrowserDns = dnsBox.Checked,
                     DisableQuic = quicBox.Checked,
@@ -438,8 +451,28 @@ namespace CodexProxyManager
             }
         }
 
+        private void SaveWorkMode(object sender, EventArgs e)
+        {
+            if (screenshotPrivacy()) return;
+            string selected = workModeBox.SelectedIndex == 1 ? ApplicationConfiguration.SystemProxy : ApplicationConfiguration.AppIsolation;
+            if (selected == settings.ProxyMode) { status.Text = "已经是当前工作模式。"; return; }
+            if (selected == ApplicationConfiguration.SystemProxy &&
+                MessageBox.Show(this, "启动后会接管 Windows 系统代理，遵循系统代理的其他软件也可能受影响。确定保存？",
+                    "切换工作模式", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            string previous = settings.ProxyMode;
+            try
+            {
+                settings.ProxyMode = selected;
+                StartupConfiguration.WriteSettings(settingsPath, settings);
+                changed = true;
+                Close();
+            }
+            catch { settings.ProxyMode = previous; status.Text = "未保存工作模式，请检查目录权限。"; }
+        }
+
         private void DeleteSelection(object sender, EventArgs e)
         {
+            if (screenshotPrivacy()) return;
             ManagedApplication app = apps.SelectedItem as ManagedApplication;
             if (app == null) return;
             if (app.Id == "codex") { status.Text = "Codex 是内置默认应用，不能移除。"; return; }

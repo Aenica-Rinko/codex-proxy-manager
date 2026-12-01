@@ -52,6 +52,12 @@ namespace CodexProxyManager
                 RunningApplicationTests.WriteScopeFixture(args[1]);
                 return 0;
             }
+            if (args.Length == 2 && args[0] == "--multi-app-fixtures")
+            {
+                if (Directory.Exists(args[1]) || !PrivacyLog.SafePath(args[1])) return 2;
+                RunningApplicationTests.WriteMultiAppFixtures(args[1]);
+                return 0;
+            }
             if (Array.IndexOf(args, "--hold-proxy-fixture") >= 0)
             {
                 // Model a native client's own proxy setting independently of launch-time proxy variables.
@@ -108,7 +114,8 @@ namespace CodexProxyManager
             }
 
             string root = Path.GetFullPath(args[0]);
-            string before = RegistrySnapshot();
+            bool unitOnly = Array.IndexOf(args, "--unit-only") >= 0;
+            string before = unitOnly ? null : RegistrySnapshot();
             string scratch = Path.Combine(Path.GetTempPath(), "CodexProxyRegression-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(scratch);
             ProxySessionService session = null;
@@ -128,10 +135,9 @@ namespace CodexProxyManager
                 LaunchUxTests.Run(scratch);
                 DiagnosticsTests.RunFirstRun(scratch);
                 WebUiBridgeTests.Run(scratch);
-                if (Array.IndexOf(args, "--unit-only") >= 0)
+                if (unitOnly)
                 {
-                    Assert(before == RegistrySnapshot(), "Unit tests changed Windows proxy settings");
-                    Console.WriteLine("ALL UNIT TESTS PASSED (network integration tests not run)");
+                    Console.WriteLine("ALL UNIT TESTS PASSED (no real Internet Settings reads or writes)");
                     return 0;
                 }
                 LocalFileImportTests.RunCore(scratch, root);
@@ -199,13 +205,14 @@ namespace CodexProxyManager
                 string statePath = Path.Combine(scratch, "state.json");
                 string log = Path.Combine(scratch, "manager.log");
                 // Run the real core start/stop code without a dashboard or launching the active Codex session.
-                session = new ProxySessionService(new StartupProfile
+                var startup = new StartupProfile
                 {
                     ProjectRoot = root, CoreHome = scratch, ConfigPath = config, StatePath = statePath,
                     ManagerLog = log, CoreOutLog = Path.Combine(scratch, "out.log"),
                     CoreErrLog = Path.Combine(scratch, "err.log"), MixedPort = mixed,
                     ControllerPort = controller, ControllerSecret = "isolated-regression-secret"
-                });
+                };
+                session = new ProxySessionService(startup);
                 session.PrepareCore(ApplicationConfiguration.DefaultApplication());
                 Process core = Process.GetProcessById(session.CorePid);
                 using (var client = new WebClient())
@@ -278,6 +285,20 @@ namespace CodexProxyManager
                     string fixture = RunningApplicationTests.FixturePath(scratch);
                     TestLiveResume("chromium", fixture, mixed, session, upstream, before, config, template, sessionPath);
                     TestLiveResume(ApplicationConfiguration.InAppMode, fixture, mixed, session, upstream, before, config, template, sessionPath);
+                    TestConcurrentClients(scratch, fixture, startup, upstream);
+                    startup.ProxyMode = ApplicationConfiguration.SystemProxy;
+                    var fakeRegistry = new ServiceTests.MemoryProxy { Values = new SystemProxySnapshot { Enabled = 0, Pac = "fixture.pac" } };
+                    var originalSystem = fakeRegistry.Read();
+                    using (var system = new ProxySessionService(startup, fakeRegistry))
+                    {
+                        system.Start();
+                        Assert(system.CoreAlive && fakeRegistry.Values.Enabled == 1 && fakeRegistry.Values.Server == "127.0.0.1:" + mixed &&
+                            Program.ReadState(statePath).NetworkMode == "system", "Real core did not acquire simulated system proxy");
+                        system.Stop();
+                        Assert(fakeRegistry.Read().Matches(originalSystem) && !File.Exists(statePath), "System core stop did not restore simulated system proxy");
+                    }
+                    Assert(before == RegistrySnapshot(), "System-mode memory integration touched real system settings");
+                    Console.WriteLine("PASS real core + simulated system proxy activation/restoration (real registry byte-equivalent)");
                 }
                 finally { upstream.Stop(); }
 
@@ -311,6 +332,7 @@ namespace CodexProxyManager
                 Program.WriteState(statePath, new ProxyState { NetworkMode = "process", CorePid = Int32.MaxValue - 1 });
                 RecoveryWatchdog.Run(new[] { "--watchdog", Process.GetCurrentProcess().Id.ToString(), Int32.MaxValue.ToString(), statePath, log });
                 Assert(File.Exists(statePath), "Old watchdog removed a new session");
+                Assert(before == RegistrySnapshot(), "Full regression changed Windows Internet Settings");
                 Console.WriteLine("PASS old watchdog exits without touching a newer session");
                 Console.WriteLine("ALL REGRESSIONS PASSED");
                 return 0;
@@ -347,7 +369,9 @@ namespace CodexProxyManager
                     int pid = live.Id;
                     for (int cycle = 0; cycle < 2; cycle++)
                     {
-                        Assert(session.Start(app), "Existing " + mode + " fixture was not resumed");
+                        session.PrepareCore(app);
+                        string evidence = session.LaunchApplication(app.Id);
+                        Assert(evidence.Contains(native ? "应用正在运行" : "匹配的代理参数"), "Existing " + mode + " fixture was not recognized");
                         var responseTask = Task.Run(delegate
                         {
                             using (TcpClient socket = upstream.AcceptTcpClient())
@@ -380,16 +404,101 @@ namespace CodexProxyManager
                         Assert(before == RegistrySnapshot(), "Resume cycle changed system proxy");
                         Assert(File.ReadAllText(config) == template && !File.Exists(sessionPath), "Resume cycle changed profile");
                     }
-                    Assert(PrivacyLog.ManagerEvent("Resumed proxy for an existing compatible application.") ==
-                        "Resumed proxy for an existing compatible application.", "Resume event not allowlisted");
+                    session.PrepareCore(app);
+                    int coreId = session.CorePid;
+                    live.StandardInput.WriteLine("exit");
+                    Assert(live.WaitForExit(5000) && session.CoreAlive && session.CorePid == coreId,
+                        "Core exited with the last application");
+                    session.Stop();
                 }
                 finally
                 {
-                    live.StandardInput.WriteLine("exit");
-                    if (!live.WaitForExit(5000)) { live.Kill(); live.WaitForExit(5000); }
+                    if (!live.HasExited)
+                    {
+                        live.StandardInput.WriteLine("exit");
+                        if (!live.WaitForExit(5000)) { live.Kill(); live.WaitForExit(5000); }
+                    }
                 }
             }
-            Console.WriteLine("PASS two live " + mode + " resume/stop cycles: routed traffic, PID unchanged, no system proxy or profile changes");
+            Console.WriteLine("PASS live " + mode + ": independent core, explicit application action, routed traffic, PID unchanged, core survives client exit");
+        }
+
+        private static void TestConcurrentClients(string scratch, string fixture, StartupProfile startup, TcpListener upstream)
+        {
+            string other = Path.Combine(scratch, "Second Native Fixture.exe");
+            File.Copy(fixture, other);
+            var first = new ManagedApplication { Id = "native-a", Name = "A", Executable = fixture, LaunchMode = "in-app", Enabled = true };
+            var second = new ManagedApplication { Id = "native-b", Name = "B", Executable = other, LaunchMode = "in-app", Enabled = true };
+            startup.Applications = new[] { first, second };
+            startup.ProxyMode = ApplicationConfiguration.AppIsolation;
+            using (var service = new ProxySessionService(startup))
+            {
+                service.Start();
+                Assert(!ApplicationConfiguration.IsRunning(first) && !ApplicationConfiguration.IsRunning(second), "Starting the core launched an enabled app");
+                bool denied = false;
+                try { service.LaunchApplication("unknown-id"); } catch (InvalidOperationException) { denied = true; }
+                Assert(denied, "Core allowed an app outside its session snapshot");
+                int pid = service.CorePid;
+                using (var a = StartNativeFixture(fixture, startup.MixedPort))
+                using (var b = StartNativeFixture(other, startup.MixedPort))
+                {
+                    try
+                    {
+                        foreach (var process in new[] { a, b })
+                        {
+                            var ready = process.StandardOutput.ReadLineAsync();
+                            Assert(ready.Wait(5000) && ready.Result == "READY", "Concurrent fixture failed start");
+                            ProbeNative(process, upstream);
+                        }
+                        a.StandardInput.WriteLine("exit");
+                        Assert(a.WaitForExit(5000) && !b.HasExited && service.CoreAlive && service.CorePid == pid, "One client exit stopped the other or the core");
+                        ProbeNative(b, upstream);
+                    }
+                    finally
+                    {
+                        foreach (var process in new[] { a, b })
+                            if (!process.HasExited)
+                            {
+                                process.StandardInput.WriteLine("exit");
+                                if (!process.WaitForExit(5000)) { process.Kill(); process.WaitForExit(5000); }
+                            }
+                    }
+                }
+                Assert(service.CoreAlive && service.CorePid == pid, "Core stopped after the last client exited");
+            }
+            Console.WriteLine("PASS two simultaneous enabled clients use one core, stay isolated, and may exit without stopping the core");
+        }
+
+        private static Process StartNativeFixture(string executable, int port)
+        {
+            return Process.Start(new ProcessStartInfo(executable, "--hold-proxy-fixture " + port) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true });
+        }
+
+        private static void ProbeNative(Process process, TcpListener upstream)
+        {
+            var reply = Task.Run(delegate
+            {
+                using (var client = upstream.AcceptTcpClient())
+                using (var stream = client.GetStream())
+                using (var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true))
+                {
+                    stream.ReadTimeout = 5000;
+                    string first = reader.ReadLine();
+                    while (!String.IsNullOrEmpty(reader.ReadLine())) { }
+                    if (first != null && first.StartsWith("CONNECT ", StringComparison.Ordinal))
+                    {
+                        byte[] tunnel = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
+                        stream.Write(tunnel, 0, tunnel.Length);
+                        while (!String.IsNullOrEmpty(reader.ReadLine())) { }
+                    }
+                    byte[] response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nproxy-ok");
+                    stream.Write(response, 0, response.Length);
+                }
+            });
+            process.StandardInput.WriteLine("probe");
+            var result = process.StandardOutput.ReadLineAsync();
+            Assert(result.Wait(8000) && result.Result == "OK" && reply.Wait(5000), "Enabled fixture did not reach its loopback upstream");
         }
     }
 }

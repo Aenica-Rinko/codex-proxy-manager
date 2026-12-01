@@ -15,14 +15,17 @@ export function startPalette(ctx, titles) {
       ...titles.map((name, i) => [name, () => ctx.navigate(i)]),
       ...(ctx.state.busy ? [] : ctx.state.pending ? [['重试停止代理', run('session.stop')]] :
         ctx.state.active ? [['停止代理', run('session.stop')], ['测试所有节点延迟', run('nodes.test')], ['切换最低延迟节点', run('nodes.fastest')]] :
-          [['启动或恢复代理', run('session.start')]]),
+          [['启动代理', run('session.start')]]),
       [ctx.state.privacy ? '关闭截图隐私' : '开启截图隐私', run('privacy.screenshot', { enabled: !ctx.state.privacy })],
       ...(safe ? ['system', 'dark', 'light'].map((mode, i) => [['跟随系统外观', '深色外观', '浅色外观'][i], () => ctx.savePreferences({ mode })]) : []),
       ...(ctx.state.active && !ctx.state.busy ? ctx.nodes.slice(0, 500).map(n => ['切换节点 · ' + n.name, run('nodes.switch', { id: n.id })]) : []),
       ...(safe && idle ? [
-        ...ctx.config.apps.map(a => ['切换应用 · ' + a.name, run('apps.activate', { id: a.id })]),
+        ...[['app-isolation', '应用隔离'], ['system-proxy', '系统代理']].filter(([id]) => id !== ctx.state.proxyMode)
+          .map(([id, name]) => ['切换工作模式 · ' + name, () => ctx.changeProxyMode(id)]),
         ...ctx.config.profiles.map(p => ['切换档案 · ' + p.name, run('profiles.activate', { id: p.id })]),
       ] : []),
+      ...(safe && ctx.state.active && !ctx.state.busy && !ctx.state.pending ?
+        ctx.config.apps.filter(app => app.enabled).map(app => ['带代理启动 · ' + app.name, () => ctx.launchApp(app.id)]) : []),
     ];
   }
   function render() {

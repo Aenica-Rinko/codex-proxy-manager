@@ -153,11 +153,11 @@ namespace CodexProxyManager
             text.AppendLine();
             text.AppendLine("3. 选择应用并启动");
             text.AppendLine("打开管理器或保存设置只进入管理面板；仅主动点击“启动 / 恢复”才开启会话。应用未运行时启动它，匹配参数运行时只恢复代理。默认入口是 Codex，也可以添加兼容的 EXE。");
-            text.AppendLine("Chromium/Electron 需从管理器启动；匹配端口和隐私参数时可直接恢复。环境变量模式仍需重启。应用内置代理模式可免重启，但需在客户端手动配置本地 SOCKS5 / HTTP；不是透明代理。");
+            text.AppendLine("先启动代理核心，再按需通过“带代理启动应用”打开已启用的应用。应用内置代理需在客户端手动配置本地 SOCKS5 / HTTP；不是透明代理。");
             text.AppendLine();
             text.AppendLine("4. 验证与排障");
             text.AppendLine("查看连接状态和节点列表；异常时用连接诊断。节点探测成功不等于应用可登录。");
-            text.AppendLine("管理器不修改 Windows 系统代理；其他客户端自己的系统代理/TUN 不由本项目控制。");
+            text.AppendLine("默认应用隔离不修改 Windows 系统代理。手动选择系统代理后才会在核心运行期间接管；其他客户端的 TUN 不由本项目控制。");
             text.AppendLine();
             text.AppendLine("配置、订阅和收藏保存在 %LOCALAPPDATA%\\CodexProxyManager，不应上传到 GitHub。");
             text.AppendLine("作者：Rinko。许可证：GNU GPL 第 3 版（GPL-3.0-only），详见程序目录 LICENSE。");

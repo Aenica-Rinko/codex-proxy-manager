@@ -5,6 +5,7 @@ const modeOptions = [
   { id: 'environment', name: '环境变量', badge: '环境变量' },
   { id: 'in-app', name: '应用内置代理（Telegram 等原生客户端）', badge: '应用内置代理' }
 ];
+export const appModeLabel = mode => (modeOptions.find(option => option.id === mode) || modeOptions[0]).badge;
 
 export function apps(root, ctx) {
   if (ctx.state.privacy) { root.append(panel('', el('p', 'muted', '截图隐私模式下不读取应用名称、路径或进程。'))); return {}; }
@@ -27,8 +28,8 @@ export function apps(root, ctx) {
   }
   function showList() {
     list.replaceChildren(...ctx.config.apps.map(app => {
-      const mode = modeOptions.find(option => option.id === app.mode) || modeOptions[0];
-      const btn = button(app.name + (app.id === ctx.config.appId ? ' · 当前' : '') + ' · ' + mode.badge, () => edit(app.id));
+      const btn = button('', () => edit(app.id), 'app-list-entry');
+      add(btn, el('strong', '', app.name), el('small', '', (app.enabled ? '已启用' : '未启用') + ' · ' + appModeLabel(app.mode)));
       btn.setAttribute('aria-pressed', String(editing === app.id));
       return btn;
     }));
@@ -44,7 +45,10 @@ export function apps(root, ctx) {
     const name = input('text', app?.name || ''); name.maxLength = 120;
     const base = select('启动方式', modeOptions,
       app?.mode || 'chromium', updatePermissions);
-    const profile = select('绑定档案', [{ id: '', name: '跟随当前档案' }, ...ctx.config.profiles], app?.profile || '');
+    const enabled = toggle('在应用隔离模式中启用此应用', app?.enabled ?? false);
+    const enableHelp = el('p', 'muted', '启用的应用共享当前代理档案。系统代理模式不使用此列表限制流量。');
+    enableHelp.id = 'app-enabled-help';
+    enabled.box.setAttribute('aria-describedby', enableHelp.id);
     const rtc = toggle('限制 WebRTC 直连', app?.rtc ?? true);
     const dns = toggle('限制浏览器本机 DNS', app?.dns ?? false);
     const quic = toggle('关闭 QUIC / HTTP3', app?.quic ?? false);
@@ -94,22 +98,24 @@ export function apps(root, ctx) {
         mutating = true;
         try {
           const result = await run('apps.save', { id: editing, name: name.value, launchMode: base.value, usePickedExe: Boolean(picked),
-            profile: profile.value, rtc: rtc.box.checked, dns: dns.box.checked, quic: quic.box.checked,
+            enabled: enabled.box.checked, rtc: rtc.box.checked, dns: dns.box.checked, quic: quic.box.checked,
             includeAppDirectoryChildren: directory.box.checked, extraProcessNames: extraNames.value });
           if (result.ok) { await ctx.reloadConfig(); if (!editing) editing = ctx.config.apps.at(-1)?.id || ''; showList(); showEditor(); }
         } finally { mutating = false; }
       });
     }, 'primary');
-    const activate = button('设为当前', async () => {
+    const activate = button('用于诊断', async () => {
       if ((await run('apps.activate', { id: editing })).ok) await ctx.reloadConfig();
     });
     const remove = button('删除', async () => {
       if ((await run('apps.delete', { id: editing })).data) { editing = null; await ctx.reloadConfig(); }
     }, 'danger');
+    const launch = button('带代理启动（核心运行时可用）', () => { if (app?.enabled) ctx.launchApp(app.id); });
     function updatePermissions() {
       const canEdit = idle() && !ctx.state.preview;
       name.disabled = !canEdit || system; base.disabled = !canEdit || system;
-      choose.disabled = !canEdit || system; profile.disabled = !canEdit;
+      choose.disabled = !canEdit || system; enabled.box.disabled = !canEdit;
+      launch.disabled = !app?.enabled || ctx.state.busy || !ctx.state.active || ctx.state.pending || ctx.state.privacy;
       for (const sw of [rtc, dns, quic]) sw.box.disabled = !canEdit || base.value !== 'chromium';
       browserOptions.dataset.native = String(base.value === 'in-app');
       guide.hidden = base.value !== 'in-app' || ctx.state.privacy;
@@ -127,7 +133,8 @@ export function apps(root, ctx) {
     }
     add(editor, ...(!idle() ? [el('p', 'muted', '停止代理并完成清理后才能修改或切换应用。')] : []),
       add(el('div', 'fields'), field('名称', name), field('启动模式', base)),
-      field('可执行文件', filename), add(el('div', 'actions'), choose), field('代理档案', profile),
+      field('可执行文件', filename), add(el('div', 'actions'), choose, launch),
+      enabled.holder, enableHelp,
       guide,
       browserOptions,
       system ? null : add(el('div', 'stack'), directory.holder, field('附加子进程名（可选）', extraNames), scopeHelp),

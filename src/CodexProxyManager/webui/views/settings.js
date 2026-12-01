@@ -1,19 +1,4 @@
-import { add, el, button, panel, input, table } from '../js/ui.js';
-
-function segmented(label, name, choices, change) {
-  const controls = choices.map(({ id, name: text }) => {
-    const radio = input('radio', id);
-    radio.name = name;
-    radio.addEventListener('change', () => { if (radio.checked) change(radio.value); });
-    return { radio, item: add(el('label', 'segment'), radio, el('span', '', text)) };
-  });
-  const group = add(el('fieldset', 'segment-group'), el('legend', '', label),
-    add(el('div', 'segment-track'), ...controls.map(({ item }) => item)));
-  return { group, update(value, disabled) {
-    group.disabled = disabled;
-    for (const { radio } of controls) radio.checked = radio.value === value;
-  } };
-}
+import { add, el, button, panel, table, segmented } from '../js/ui.js';
 
 function swatchWindow(mode) {
   return add(el('span', 'swatch-window ' + mode), el('span', 'swatch-rail'),

@@ -55,7 +55,6 @@ try {
         return
     }
     if ($liveManagers.Count) { throw 'Exit the manager through its tray menu before recovery.' }
-    $current = Get-ItemProperty -LiteralPath $internetSettings
     $stateFile = @($userStateFile, $managerStateFile, $legacyStateFile) |
         Where-Object { Test-Path -LiteralPath $_ } |
         Select-Object -First 1
@@ -69,6 +68,21 @@ try {
             $cursor = Split-Path -Parent $cursor
         }
         $saved = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    }
+    if ($saved -and $saved.ManagedProxyServer) {
+        # The v2.1 journal can represent partially applied and partially restored values.
+        # Only the manager/watchdog protocol understands its ownership and retry markers.
+        Add-Type -AssemblyName PresentationFramework
+        [System.Windows.MessageBox]::Show(
+            'A newer system-proxy journal exists. Reopen the v2.1 or newer manager and retry Stop Proxy. No settings or processes were changed.',
+            'Restore Codex Network',
+            [System.Windows.MessageBoxButton]::OK,
+            [System.Windows.MessageBoxImage]::Information
+        ) | Out-Null
+        return
+    }
+    if ($stateFile -and $saved.NetworkMode -ne 'process') {
+        $current = Get-ItemProperty -LiteralPath $internetSettings
     }
     if ($stateFile -and $saved.NetworkMode -eq 'process') {
         $message = 'Process-only state found. Windows proxy settings were left unchanged; session state retained for verified manager cleanup.'
@@ -89,15 +103,11 @@ try {
         }
         $message = 'The saved Windows proxy setting was restored. State retained for verified manager cleanup.'
     }
-    elseif ([int]$current.ProxyEnable -eq 1 -and [string]$current.ProxyServer -eq $managedProxy) {
-        Set-ItemProperty -LiteralPath $internetSettings -Name ProxyEnable -Type DWord -Value 0
-        $message = 'No saved state existed, so the leftover Codex proxy was disabled.'
-    }
     else {
         $message = 'No Codex proxy state needed restoration.'
     }
 
-    if ($message -notlike 'Process-only*') { Refresh-InternetSettings }
+    if ($message -like 'The saved*') { Refresh-InternetSettings }
 
     # A source checkout uses app/runtime; a portable package uses runtime.
     $projectCorePaths = @((Join-Path $projectRoot 'runtime\mihomo.exe'),

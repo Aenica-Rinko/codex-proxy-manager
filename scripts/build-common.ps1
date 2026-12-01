@@ -2,7 +2,7 @@ $ManagerSourceFiles = @(
     'AppInfo.cs','UiTheme.cs','UiChrome.cs','GettingStartedForm.cs','ControllerProbe.cs','NodeCatalog.cs','OpenSourceFoundation.cs',
     'ProfileManager.cs','LocalFileImport.cs','ImportPreviewForm.cs','ImportedTopology.cs','ProcessProxyLauncher.cs','RunningApplication.cs','LaunchReadiness.cs','ApplicationConfiguration.cs','PrivacyProtection.cs',
     'ApplicationManagerForm.cs','ApplicationProcesses.cs','ApplicationProcessesForm.cs','UiButton.cs','DesktopExperience.cs','DashboardForm.cs','PrivacyLog.cs','PrivacyCenterForm.cs','BrowserPrivacyProbe.cs',
-    'Diagnostics.cs','DiagnosticsForm.cs','NodeControlService.cs','StrategyGroups.cs','StrategyGroupsForm.cs','DashboardPoller.cs','ProxySessionService.cs','RecoveryWatchdog.cs','SessionCoordinator.cs','CodexProxyManager.cs',
+    'Diagnostics.cs','DiagnosticsForm.cs','NodeControlService.cs','StrategyGroups.cs','StrategyGroupsForm.cs','DashboardPoller.cs','SystemProxyAdapter.cs','ProxySessionService.cs','RecoveryWatchdog.cs','SessionCoordinator.cs','CodexProxyManager.cs',
     'IManagerShell.cs','WebUiResources.cs','WebUiBridge.cs','WebUiShellForm.cs','WebUiActions.cs','ProfileService.cs'
 )
 $ManagerSourceFiles = @($ManagerSourceFiles | ForEach-Object { 'src/CodexProxyManager/' + $_ })
