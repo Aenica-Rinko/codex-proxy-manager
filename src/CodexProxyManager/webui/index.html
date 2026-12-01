@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Codex Proxy Manager</title>
+  <script src="/js/theme-init.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/js/main.js"></script>
+</head>
+<body>
+  <aside class="rail">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>Codex Proxy<br><strong>Manager</strong></span></div>
+    <nav id="navigation" aria-label="工作区"></nav>
+    <div class="rail-footer"><span id="rail-state" class="signal">正在连接界面</span><small id="version"></small></div>
+  </aside>
+  <main id="workspace">
+  <header class="toolbar">
+    <dl class="toolbar-context">
+      <div class="context-pill"><dt>应用</dt><dd id="toolbar-app">—</dd></div>
+      <div class="context-pill"><dt>档案</dt><dd id="toolbar-profile">—</dd></div>
+      <div class="context-pill" id="toolbar-entry" hidden><dt>本地入口</dt><dd id="toolbar-endpoint" class="mono"></dd></div>
+    </dl>
+    <button id="open-palette" type="button">命令面板 <kbd>Ctrl K</kbd></button>
+  </header>
+    <p id="private-banner" class="private-banner" role="status" hidden>截图隐私模式已开启 · 私人名称与配置已隐藏</p>
+    <div id="view"><h1 tabindex="-1">连接概览</h1><p>正在连接 Windows 宿主…</p></div>
+  </main>
+  <dialog id="confirmation" aria-labelledby="confirmation-title">
+    <h1 id="confirmation-title">确认操作</h1><p></p>
+    <form method="dialog" class="actions"><button value="cancel" autofocus>取消</button><button value="accept" class="danger">继续</button></form>
+  </dialog>
+  <dialog id="palette" aria-labelledby="palette-title">
+    <h1 id="palette-title">命令面板</h1>
+    <label class="field"><span>查找命令</span><input type="search" autocomplete="off" autofocus placeholder="输入命令或目标名称"></label>
+    <div id="palette-results"></div>
+  </dialog>
+  <div id="node-menu" popover="auto" aria-label="节点操作" hidden></div>
+  <div id="toast" popover="manual" aria-live="polite" role="status" hidden></div>
+</body>
+</html>

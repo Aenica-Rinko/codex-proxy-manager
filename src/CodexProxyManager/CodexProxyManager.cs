@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -83,15 +84,19 @@ namespace CodexProxyManager
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                DashboardForm preview = new DashboardForm();
-                preview.UpdateNodes(new List<NodeInfo>
+                var samples = new List<NodeInfo> {
+                    new NodeInfo { Name = "示例-Hysteria2", Type = "Hysteria2", Delay = 82 },
+                    new NodeInfo { Name = "示例-VLESS", Type = "Vless", Delay = 238 },
+                    new NodeInfo { Name = "示例-SOCKS5", Type = "Socks5", Delay = 426 } };
+                Func<DashboardForm> legacy = delegate
                 {
-                    new NodeInfo { Name = "示例-Hysteria2", Type = "Hysteria2", Delay = 238 },
-                    new NodeInfo { Name = "示例-VLESS", Type = "Vless", Delay = 426 },
-                    new NodeInfo { Name = "本地-SOCKS5", Type = "Socks5", Delay = 5 }
-                }, "示例-Hysteria2");
-                preview.UpdateStatus(true, "已连接", "示例-Hysteria2", 582000, 42000, 18400000, 2300000, 12);
-                Application.Run(preview);
+                    var form = new DashboardForm();
+                    form.UpdateNodes(samples, samples[0].Name);
+                    form.UpdateStatus(true, "模拟运行", samples[0].Name, 582000, 42000, 18400000, 2300000, 12);
+                    return form;
+                };
+                if (HasOption(args, "--legacy-ui") || !WebUiShellForm.IsRuntimeAvailable()) Application.Run(legacy());
+                else RunWebPreview(args, samples, legacy);
                 return;
             }
 
@@ -168,7 +173,7 @@ namespace CodexProxyManager
                     StartupProfile startup = StartupConfiguration.LoadOrCreate(projectRoot);
                     if (startup == null) return;
                     ManagedProxy = startup.ManagedProxy;
-                    Application.Run(new ManagerContext(startup));
+                    Application.Run(new ManagerContext(startup, HasOption(args, "--legacy-ui"), HasOption(args, "--ui-devtools")));
                 }
                 catch (Exception ex)
                 {
@@ -176,6 +181,35 @@ namespace CodexProxyManager
                         MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
+        }
+
+        private static bool HasOption(string[] args, string option)
+        { return Array.Exists(args, item => String.Equals(item, option, StringComparison.OrdinalIgnoreCase)); }
+
+        private static void RunWebPreview(string[] args, IList<NodeInfo> samples, Func<DashboardForm> legacy)
+        {
+            string temp = Path.Combine(Path.GetTempPath(), "CodexWebUiPreview-" + Guid.NewGuid().ToString("N"));
+            using (var context = new ApplicationContext())
+            {
+                WebUiShellForm web = null;
+                try
+                {
+                    web = new WebUiShellForm(temp, true, HasOption(args, "--ui-devtools"), null, null, delegate(WebUiShellForm failed)
+                    {
+                        context.MainForm = legacy();
+                        context.MainForm.Show();
+                        failed.Dispose();
+                    });
+                    web.SeedPreview(samples);
+                    WebUiActions.RegisterPreview(web);
+                    context.MainForm = web;
+                }
+                catch { if (web != null) web.Dispose(); context.MainForm = legacy(); }
+                context.MainForm.Show();
+                Application.Run(context);
+            }
+            try { if (PrivacyLog.SafePath(temp) && Directory.Exists(temp)) Directory.Delete(temp, true); }
+            catch { } // A Runtime helper may briefly hold files in this isolated cache.
         }
 
         internal static ProxyState ReadState(string path)
@@ -275,7 +309,8 @@ namespace CodexProxyManager
         private readonly ToolStripMenuItem statusItem;
         private readonly ToolStripMenuItem startItem;
         private readonly ToolStripMenuItem stopItem;
-        private readonly DashboardForm host;
+        private IManagerShell host;
+        private StartupProfile currentStartup;
         private readonly System.Windows.Forms.Timer timer;
 
         private volatile bool sessionActive;
@@ -315,7 +350,9 @@ namespace CodexProxyManager
             Volatile.Write(ref sessionRevision, state.Revision);
         }
 
-        internal ManagerContext(StartupProfile startup)
+        internal ManagerContext(StartupProfile startup) : this(startup, true, false) { }
+
+        internal ManagerContext(StartupProfile startup, bool legacyUi, bool devTools)
         {
             projectRoot = startup.ProjectRoot;
             corePath = Path.Combine(projectRoot, "runtime", "mihomo.exe");
@@ -342,7 +379,144 @@ namespace CodexProxyManager
             RotateLog(coreOutLog);
             RotateLog(coreErrLog);
 
-            host = new DashboardForm();
+            currentStartup = startup;
+            IManagerShell selected = null;
+            if (!legacyUi && WebUiShellForm.IsRuntimeAvailable())
+            {
+                WebUiShellForm web = null;
+                try
+                {
+                    web = new WebUiShellForm(startup.UserDataRoot, false, devTools, () => EnsureCoordinator().Phase, () => busy, FallBackShell);
+                    new WebUiActions(web, startup.ProjectRoot, startup.UserDataRoot, () => currentStartup,
+                        () => nodeService, CaptureDiagnosticInput, ChangeWebConfiguration, CommitWebProfile, RunWebGroupChange).Register();
+                    selected = web;
+                }
+                catch { if (web != null) web.Dispose(); }
+            }
+            AttachShell(selected ?? new DashboardForm(), startup);
+
+            ContextMenuStrip menu = new ContextMenuStrip();
+            statusItem = new ToolStripMenuItem("状态：正在初始化") { Enabled = false };
+            ToolStripMenuItem dashboardItem = new ToolStripMenuItem("打开管理面板");
+            startItem = new ToolStripMenuItem("启动应用 / 恢复专用代理");
+            stopItem = new ToolStripMenuItem("停止专用代理");
+            ToolStripMenuItem profilesItem = new ToolStripMenuItem("管理代理档案");
+            ToolStripMenuItem openItem = new ToolStripMenuItem("打开用户配置目录");
+            ToolStripMenuItem favoriteMenu = new ToolStripMenuItem("收藏节点快切");
+            ToolStripMenuItem appMenu = new ToolStripMenuItem("快速切换应用");
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("退出管理器");
+            dashboardItem.Click += delegate { host.ShowDashboard(); };
+            startItem.Click += delegate { if (!WebDialogBusy()) BeginStart(); };
+            stopItem.Click += delegate { if (!WebDialogBusy()) BeginStop(true); };
+            profilesItem.Click += delegate { OpenProfileManager(); };
+            openItem.Click += delegate
+            {
+                if (host.ScreenshotPrivacy) return;
+                try { using (Process opened = Process.Start(new ProcessStartInfo(startup.UserDataRoot) { UseShellExecute = true })) { } }
+                catch { ShowError("无法打开用户数据目录，请检查目录权限。"); }
+            };
+            menu.Opening += delegate
+            {
+                profilesItem.Enabled = !busy && EnsureCoordinator().Phase == SessionPhase.Idle && !host.ScreenshotPrivacy;
+                openItem.Enabled = !host.ScreenshotPrivacy;
+                FillTrayShortcuts(favoriteMenu, appMenu);
+            };
+            exitItem.Click += delegate { ExitManager(); };
+            menu.Items.Add(statusItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(dashboardItem);
+            menu.Items.Add(startItem);
+            menu.Items.Add(stopItem);
+            menu.Items.Add(profilesItem);
+            menu.Items.Add(favoriteMenu);
+            menu.Items.Add(appMenu);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(openItem);
+            menu.Items.Add(exitItem);
+
+            tray = new NotifyIcon();
+            tray.Icon = SystemIcons.Application; // Platform fallback if drawing is unavailable.
+            trayBrand = new TrayBrand(tray);
+            trayBrand.Set(EntryIndicator.Stopped);
+            tray.Text = "Codex 专用代理管理器";
+            tray.ContextMenuStrip = menu;
+            tray.Visible = true;
+            tray.DoubleClick += delegate { host.ShowDashboard(); };
+
+            timer = new System.Windows.Forms.Timer();
+            timer.Interval = 1000;
+            timer.Tick += TimerTick;
+            timer.Start();
+            RefreshReadiness();
+            Program.AppendLog(managerLog, "Manager started.");
+        }
+
+        private static void ClearTrayItems(ToolStripMenuItem menu)
+        {
+            while (menu.DropDownItems.Count != 0)
+            {
+                ToolStripItem item = menu.DropDownItems[0];
+                menu.DropDownItems.RemoveAt(0);
+                item.Dispose();
+            }
+            menu.Visible = false;
+        }
+
+        private void FillTrayShortcuts(ToolStripMenuItem favoriteMenu, ToolStripMenuItem appMenu)
+        {
+            ClearTrayItems(favoriteMenu); ClearTrayItems(appMenu);
+            if (host.ScreenshotPrivacy || busy || WebDialogBusy()) return;
+            if (EnsureCoordinator().Phase == SessionPhase.Active)
+            {
+                foreach (string node in host.FavoriteNodes().Take(15))
+                {
+                    string identity = node;
+                    var item = new ToolStripMenuItem(node.Replace("&", "&&"));
+                    item.Click += delegate { if (!host.ScreenshotPrivacy) BeginNodeSwitch(identity); };
+                    favoriteMenu.DropDownItems.Add(item);
+                }
+                favoriteMenu.Visible = favoriteMenu.DropDownItems.Count != 0;
+            }
+            else if (EnsureCoordinator().Phase == SessionPhase.Idle)
+            {
+                try
+                {
+                    foreach (var app in new ProfileService(projectRoot, currentStartup.UserDataRoot).Read().Applications.Take(20))
+                    {
+                        string identity = app.Id;
+                        var item = new ToolStripMenuItem(app.Name.Replace("&", "&&")) { Checked = targetApplication.Id == identity };
+                        item.Click += delegate
+                        {
+                            try { ChangeWebConfiguration(value => WebUiActions.SetActiveApplication(value, identity)); }
+                            catch { Notify("未切换应用；请检查当前会话。", ToolTipIcon.Info); }
+                        };
+                        appMenu.DropDownItems.Add(item);
+                    }
+                    appMenu.Visible = appMenu.DropDownItems.Count != 0;
+                }
+                catch { ClearTrayItems(appMenu); }
+            }
+        }
+
+        private bool WebDialogBusy()
+        {
+            var web = host as WebUiShellForm;
+            return web != null && web.Bridge.Executing;
+        }
+
+        private void AttachShell(IManagerShell selected, StartupProfile startup)
+        {
+            host = selected;
+            var web = selected as WebUiShellForm;
+            if (web != null)
+                web.ScreenshotEnabled += delegate
+                {
+                    if (tray == null || tray.ContextMenuStrip == null) return;
+                    var menu = tray.ContextMenuStrip;
+                    menu.Close();
+                    foreach (ToolStripMenuItem item in menu.Items.OfType<ToolStripMenuItem>())
+                        if (item.HasDropDownItems) ClearTrayItems(item);
+                };
             host.SetThemePreferenceRoot(startup.UserDataRoot);
             host.SetLocalProxyEndpoint(startup.ManagedProxy);
             host.SetProfileName(startup.ProfileName);
@@ -356,7 +530,7 @@ namespace CodexProxyManager
                     delegate { OpenConfiguration(true); },
                     delegate { return EnsureCoordinator().Phase == SessionPhase.CleanupPending; })) form.ShowDialog(host);
             };
-            host.FormClosing += HostFormClosing;
+            host.Window.FormClosing += HostFormClosing;
             host.StartRequested += delegate { BeginStart(); };
             host.StopRequested += delegate { BeginStop(true); };
             host.TestRequested += delegate { BeginLatencyTest(); };
@@ -390,58 +564,115 @@ namespace CodexProxyManager
                 using (var form = new DiagnosticsForm(CaptureDiagnosticInput)) form.ShowDialog(host);
             };
             host.ExitRequested += delegate { ExitManager(); };
-            MainForm = host;
-            host.Show();
+            MainForm = host.Window;
+            host.Window.Show();
+        }
 
-            ContextMenuStrip menu = new ContextMenuStrip();
-            statusItem = new ToolStripMenuItem("状态：正在初始化") { Enabled = false };
-            ToolStripMenuItem dashboardItem = new ToolStripMenuItem("打开管理面板");
-            startItem = new ToolStripMenuItem("启动应用 / 恢复专用代理");
-            stopItem = new ToolStripMenuItem("停止专用代理");
-            ToolStripMenuItem profilesItem = new ToolStripMenuItem("管理代理档案");
-            ToolStripMenuItem openItem = new ToolStripMenuItem("打开用户配置目录");
-            ToolStripMenuItem exitItem = new ToolStripMenuItem("退出管理器");
-            dashboardItem.Click += delegate { host.ShowDashboard(); };
-            startItem.Click += delegate { BeginStart(); };
-            stopItem.Click += delegate { BeginStop(true); };
-            profilesItem.Click += delegate { OpenProfileManager(); };
-            openItem.Click += delegate
+        private void FallBackShell(WebUiShellForm failed)
+        {
+            if (host != failed || allowExit) return;
+            failed.FormClosing -= HostFormClosing;
+            var legacy = new DashboardForm();
+            AttachShell(legacy, currentStartup);
+            legacy.SetScreenshotPrivacy(failed.ScreenshotPrivacy);
+            legacy.SetReadiness(readiness);
+            legacy.UpdateNodes(currentNodes, currentNodeName);
+            legacy.SetBusy(busy, "正在处理…");
+            failed.Dispose();
+            UpdateDashboard();
+        }
+
+        private void ApplyStartup(StartupProfile updated)
+        {
+            if (updated.MixedPort != mixedPort || updated.ControllerPort != controllerPort ||
+                !String.Equals(updated.ControllerSecret, controllerSecret, StringComparison.Ordinal))
+                throw new InvalidOperationException("本地端口或管理密钥发生变化，请退出管理器后重新打开。");
+            BindServices(updated);
+            configPath = updated.ConfigPath;
+            targetApplication = updated.Application;
+            host.SetApplicationName(targetApplication.Name);
+            preferredProxyGroupName = updated.ProxyGroupName;
+            nodeControllerUrl = String.IsNullOrWhiteSpace(updated.NodeControllerUrl)
+                ? "http://127.0.0.1:" + controllerPort : updated.NodeControllerUrl;
+            nodeControllerSecret = String.IsNullOrWhiteSpace(updated.NodeControllerUrl)
+                ? controllerSecret : updated.NodeControllerSecret;
+            activeProfileName = updated.ProfileName;
+            autoSelectFastest = updated.AutoSelectFastest;
+            autoFailover = updated.AutoFailover;
+            proxyGroupName = null;
+            currentNodeName = null;
+            currentNodes = new List<NodeInfo>();
+            host.UpdateNodes(currentNodes, null);
+            host.SetProfileName(activeProfileName);
+            host.SetNodeProfile(updated.UserDataRoot, updated.ProfileId);
+            currentStartup = updated;
+        }
+
+        private void DemandIdleConfiguration()
+        {
+            if (busy || allowExit || host.ScreenshotPrivacy || EnsureCoordinator().Phase != SessionPhase.Idle)
+                throw new InvalidOperationException();
+        }
+
+        internal void ChangeWebConfiguration(Action<ManagerSettings> update)
+        {
+            DemandIdleConfiguration();
+            StartupProfile next = null;
+            new ProfileService(projectRoot, currentStartup.UserDataRoot).Change(update, delegate(ManagerSettings settings)
             {
-                if (host.ScreenshotPrivacy) return;
-                try { using (Process opened = Process.Start(new ProcessStartInfo(startup.UserDataRoot) { UseShellExecute = true })) { } }
-                catch { ShowError("无法打开用户数据目录，请检查目录权限。"); }
-            };
-            menu.Opening += delegate
-            {
-                profilesItem.Enabled = !busy && EnsureCoordinator().Phase == SessionPhase.Idle && !host.ScreenshotPrivacy;
-                openItem.Enabled = !host.ScreenshotPrivacy;
-            };
-            exitItem.Click += delegate { ExitManager(); };
-            menu.Items.Add(statusItem);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(dashboardItem);
-            menu.Items.Add(startItem);
-            menu.Items.Add(stopItem);
-            menu.Items.Add(profilesItem);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(openItem);
-            menu.Items.Add(exitItem);
-
-            tray = new NotifyIcon();
-            tray.Icon = SystemIcons.Application; // Platform fallback if drawing is unavailable.
-            trayBrand = new TrayBrand(tray);
-            trayBrand.Set(EntryIndicator.Stopped);
-            tray.Text = "Codex 专用代理管理器";
-            tray.ContextMenuStrip = menu;
-            tray.Visible = true;
-            tray.DoubleClick += delegate { host.ShowDashboard(); };
-
-            timer = new System.Windows.Forms.Timer();
-            timer.Interval = 1000;
-            timer.Tick += TimerTick;
-            timer.Start();
+                next = StartupConfiguration.FromSettings(projectRoot, currentStartup.UserDataRoot, settings);
+                VerifyWebPorts(next);
+            });
+            ApplyStartup(next);
+            InvalidateWebRuntimeState();
             RefreshReadiness();
-            Program.AppendLog(managerLog, "Manager started.");
+        }
+
+        private void CommitWebProfile(ProfileDraft draft)
+        {
+            DemandIdleConfiguration();
+            var service = new ProfileService(projectRoot, currentStartup.UserDataRoot);
+            StartupProfile next = null;
+            service.Add(service.Read(), draft, delegate(ManagerSettings value)
+            {
+                next = StartupConfiguration.FromSettings(projectRoot, currentStartup.UserDataRoot, value);
+                VerifyWebPorts(next);
+                service.Save(value);
+            });
+            ApplyStartup(next);
+            InvalidateWebRuntimeState();
+            RefreshReadiness();
+        }
+
+        private void VerifyWebPorts(StartupProfile next)
+        {
+            if (next.MixedPort != mixedPort || next.ControllerPort != controllerPort || next.ControllerSecret != controllerSecret)
+                throw new InvalidOperationException();
+        }
+
+        private void InvalidateWebRuntimeState()
+        {
+            nodeService.Health.Reset();
+            EnsureCoordinator().IncrementRevision();
+            EnsureCoordinator().ForceCatalogRefreshNextTick();
+            EnsureCoordinator().InvalidateReadinessSchedule();
+            SyncProjectedState();
+        }
+
+        private async Task RunWebGroupChange(Action change)
+        {
+            int revision;
+            var state = EnsureCoordinator();
+            if (host.ScreenshotPrivacy || !state.TryBeginOperation(true, false, out revision)) throw new InvalidOperationException();
+            SyncProjectedState();
+            host.SetBusy(true, "正在切换策略组…");
+            try { await Task.Run(change); }
+            finally
+            {
+                state.EndOperation();
+                InvalidateWebRuntimeState();
+                host.SetBusy(false, "");
+            }
         }
 
         private void TimerTick(object sender, EventArgs e)
@@ -507,7 +738,7 @@ namespace CodexProxyManager
                 {
                     Ui(delegate
                     {
-                        if (host.IsDisposed || state.Phase != SessionPhase.Idle ||
+                        if (host.Window.IsDisposed || state.Phase != SessionPhase.Idle ||
                             !LaunchReadinessPoller.CanApply(revision, Volatile.Read(ref sessionRevision), sessionActive, busy, allowExit)) return;
                         readiness = result;
                         state.RecordReadinessApplied(revision, DateTime.UtcNow, 5);
@@ -846,27 +1077,7 @@ namespace CodexProxyManager
                 else if (!StartupConfiguration.RunSetup(projectRoot)) return;
                 StartupProfile updated = StartupConfiguration.LoadOrCreate(projectRoot);
                 if (updated == null) return;
-                if (updated.MixedPort != mixedPort || updated.ControllerPort != controllerPort ||
-                    !String.Equals(updated.ControllerSecret, controllerSecret, StringComparison.Ordinal))
-                    throw new InvalidOperationException("本地端口或管理密钥发生变化，请退出管理器后重新打开。");
-                BindServices(updated);
-                configPath = updated.ConfigPath;
-                targetApplication = updated.Application;
-                host.SetApplicationName(targetApplication.Name);
-                preferredProxyGroupName = updated.ProxyGroupName;
-                nodeControllerUrl = String.IsNullOrWhiteSpace(updated.NodeControllerUrl)
-                    ? "http://127.0.0.1:" + controllerPort : updated.NodeControllerUrl;
-                nodeControllerSecret = String.IsNullOrWhiteSpace(updated.NodeControllerUrl)
-                    ? controllerSecret : updated.NodeControllerSecret;
-                activeProfileName = updated.ProfileName;
-                autoSelectFastest = updated.AutoSelectFastest;
-                autoFailover = updated.AutoFailover;
-                proxyGroupName = null;
-                currentNodeName = null;
-                currentNodes = new List<NodeInfo>();
-                host.UpdateNodes(currentNodes, null);
-                host.SetProfileName(activeProfileName);
-                host.SetNodeProfile(updated.UserDataRoot, updated.ProfileId);
+                ApplyStartup(updated);
                 Notify("已切换到代理档案：“" + activeProfileName + "”。", ToolTipIcon.Info);
             }
             catch (Exception ex)
@@ -1082,8 +1293,8 @@ namespace CodexProxyManager
         {
             try
             {
-                if (host.IsDisposed) return;
-                if (host.InvokeRequired) host.BeginInvoke(action);
+                if (host.Window.IsDisposed) return;
+                if (host.Window.InvokeRequired) host.Window.BeginInvoke(action);
                 else action();
             }
             catch { }
@@ -1116,7 +1327,7 @@ namespace CodexProxyManager
                 {
                     allowExit = true;
                     timer.Stop();
-                    host.Close();
+                    host.Window.Close();
                     ExitThread();
                 });
             });
@@ -1127,7 +1338,7 @@ namespace CodexProxyManager
             if (!allowExit)
             {
                 e.Cancel = true;
-                host.Hide();
+                host.Window.Hide();
                 if (tray != null && trayHideHint != null && trayHideHint.Take(e.CloseReason))
                 {
                     ShowTrayBalloon("已隐藏到系统托盘；正在运行的代理会继续在后台工作。右键托盘图标可退出管理器。", ToolTipIcon.Info);

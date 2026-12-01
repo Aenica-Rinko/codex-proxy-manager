@@ -44,6 +44,8 @@ namespace CodexProxyManager
         [STAThread]
         private static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--webui-link-check") return WebUiBridgeTests.LinkCheck(args[1]);
+            if (args.Length == 2 && args[0] == "--webui-smoke") return WebUiBridgeTests.Smoke(args[1]);
             if (Array.IndexOf(args, "--hold-proxy-fixture") >= 0)
             {
                 Console.WriteLine("READY");
@@ -113,6 +115,7 @@ namespace CodexProxyManager
                 StrategyTests.Run(scratch);
                 LaunchUxTests.Run(scratch);
                 DiagnosticsTests.RunFirstRun(scratch);
+                WebUiBridgeTests.Run(scratch);
                 if (Array.IndexOf(args, "--unit-only") >= 0)
                 {
                     Assert(before == RegistrySnapshot(), "Unit tests changed Windows proxy settings");

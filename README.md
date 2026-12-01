@@ -5,7 +5,7 @@
 **面向 Windows 的轻量级应用隔离代理管理器**  
 让 Codex 及兼容桌面应用走独立代理入口，而不改动 Windows 系统代理或全局环境变量。
 
-[![Release candidate v1.2.3](https://img.shields.io/badge/release%20candidate-v1.2.3-3B82F6?style=flat-square)](docs/RELEASE_NOTES.md)
+[![Release v2.0.0](https://img.shields.io/badge/release-v2.0.0-2563EB?style=flat-square)](https://github.com/Aenica-Rinko/codex-proxy-manager/releases/tag/v2.0.0)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0F172A?style=flat-square)](#-快速上手)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.7.2%2B-2563EB?style=flat-square)](#-快速上手)
 [![License](https://img.shields.io/badge/license-GPL--3.0--only-16A34A?style=flat-square)](LICENSE)
@@ -33,10 +33,10 @@
 ## 核心特性
 
 ### 界面与桌面体验
-- **统一深 / 浅双主题**：主面板与全部配置、诊断、进程管理弹窗保持一致的视觉体系，主题偏好独立保存于本机用户目录。
-- **清晰双页工作区**：「连接概览」聚焦当前应用、启动就绪度、实时流量速率与当前档案；「节点与策略」集中搜索、排序、收藏、延迟测试、节点切换与策略组引用查看。
-- **启动前就绪检查**：自动识别缺失组件、未运行、可免重启恢复或后台残留进程状态，提前说明动作与原因；打开管理器不会自动拉起目标应用。
-- **全键盘与内存事件记录**：支持 `Ctrl+1` / `Ctrl+2` / `Ctrl+F` / `Ctrl+T` / `Ctrl+H` / `F1` 快捷操作，保留仅驻留内存的最近 100 条脱敏会话事件。
+- **一体化 WebView2 现代工作区**：六大内嵌工作区（连接概览、节点与策略、管理应用、代理档案、隐私与诊断、外观与帮助），告别高频弹窗；支持 60fps 实时上下行流量波形图（Sparkline）、节点卡片/表格双视图与策略组内嵌钻取。
+- **四套主题预设 × 系统深浅同步**：支持「曜石靛蓝 / 翡翠终端 / 北欧灰蓝 / 温润纸墨」与跟随 Windows 系统 / 深色 / 浅色三态切换、舒适/紧凑密度，自动同步 Windows 原生 DWM 标题栏。
+- **高效键盘流与托盘遥控**：新增全局 `Ctrl+K` 命令面板（直达切页、切节点、切应用/档案、测速与主题切换），托盘右键支持收藏节点与空闲应用快切；缺失 WebView2 Runtime 或传入 `--legacy-ui` 时自动回退到 WinForms 界面。
+- **启动前就绪检查与会话记录**：自动识别缺失组件、未运行、可免重启恢复或后台残留进程状态，保留仅驻留内存的最近 100 条脱敏会话事件；打开管理器绝不自动拉起目标应用。
 
 ### 代理接入与策略管理
 - **五种代理来源**：支持订阅 URL、分享链接 / Base64、本地 YAML/YML/TXT 文件导入、本地 HTTP/SOCKS5 上游以及外部 Clash / Mihomo 控制接口。
@@ -68,7 +68,11 @@
 
 ### 方式一：下载预编译管理器包
 
-前往 [GitHub Releases](https://github.com/Aenica-Rinko/codex-proxy-manager/releases) 下载已发布版本的 `CodexProxyManager-v*-manager-only.zip` 与同名 `.sha256` 校验文件。v1.2.3 在发布获准前仅作为本地候选：
+前往 [GitHub Releases](https://github.com/Aenica-Rinko/codex-proxy-manager/releases/tag/v2.0.0) 下载 `CodexProxyManager-v2.0.0-manager-only.zip` 与同名 `.sha256` 校验文件：
+
+- v2.0 默认使用 Edge WebView2 界面，含六个工作区、命令面板与系统/深/浅主题。无 Runtime 或初始化失败时回退到 WinForms；可用 `--legacy-ui` 主动选择旧界面。
+- `--preview` 使用隔离的模拟数据，不读取真实配置、不启动代理；`--preview --legacy-ui` 预览旧界面。`--ui-devtools` 仅用于开发，日常不要开启。
+- 前端文件编译进 EXE，不启动 HTTP 服务，不需要 Node、npm 或 .NET SDK。解压后保留全部同级 DLL；可用 `source/scripts/build.ps1` 离线重新编译。
 
 1. 完整解压到可写目录（保留 EXE 同级的 `YamlDotNet.dll`，切勿在压缩包内直接运行）。
 2. 参考 [快速入门](docs/QUICKSTART.md) 自行准备 Windows x64 版 **Mihomo 核心**（`runtime/mihomo.exe`）及规则库（`runtime/data/GeoSite.dat`、`runtime/data/geoip.metadb`）。

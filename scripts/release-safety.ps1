@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Rinko
 # SPDX-License-Identifier: GPL-3.0-only
 # Read-only, conservative checks; no matched content is returned or printed.
+. (Join-Path $PSScriptRoot 'build-common.ps1')
 function Get-ReleaseSafetyFindings {
     param([Parameter(Mandatory=$true)][string]$Root,
           [Parameter(Mandatory=$true)][AllowEmptyCollection()][string[]]$RelativePaths)
@@ -38,6 +39,12 @@ function Get-ReleaseSafetyFindings {
                     $leaf = [IO.Path]::GetFileName($path)
                     $extension = [IO.Path]::GetExtension($path).ToLowerInvariant()
                     $file = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+                    if ($normalized -match '^(?:(?:source/)?third_party/WebView2/)?([^/]+\.dll)$' -and $ManagerWebView2Hashes.Contains($Matches[1])) {
+                        if ($file.PSIsContainer -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $ManagerWebView2Hashes[$Matches[1]]) {
+                            [pscustomobject]@{ FileIndex = $fileIndex; Line = 0; Rule = 'dependency-hash' }
+                        }
+                        continue
+                    }
                     if ($normalized -match '^(?:source/)?third_party/YamlDotNet/YamlDotNet\.dll$' -or $normalized -eq 'YamlDotNet.dll') {
                         if ($file.PSIsContainer -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne
                             '9172f0758ed76963e0ede3b5ca9a1fb5b82f64c7e7a92cb3a6de39efa933a668') {
@@ -45,12 +52,12 @@ function Get-ReleaseSafetyFindings {
                         }
                         continue
                     }
-                    if ($normalized -match '(?i)(^|/)(\.git|app|artifacts|profiles|runtime|dist|logs|core-data)(/|$)' -or
-                        $leaf -match '(?i)^(settings|node-preferences|manager-state|proxy-state)\.json$' -or
+                    if ($normalized -match '(?i)(^|/)(\.git|app|artifacts|profiles|runtime|dist|logs|core-data|webview2-cache|node_modules)(/|$)' -or
+                        $leaf -match '(?i)^(settings|ui-preferences|node-preferences|manager-state|proxy-state)\.json$' -or
                         $leaf -match '(?i)^ui-theme\.txt(?:\.|$)' -or
                         $leaf -match '(?i)^\.env(?:\.|$)') { $rule = 'private-or-runtime-input' }
                     elseif ($file.PSIsContainer -or $file.Length -gt 8MB) { $rule = 'unsupported-size-or-type' }
-                    elseif ($extension -notin @('.cs','.ps1','.md','.txt','.yaml','.yml','.json','.cmd') -and
+                    elseif ($extension -notin @('.cs','.ps1','.md','.txt','.yaml','.yml','.json','.cmd','.html','.css','.js') -and
                         $leaf -notin @('LICENSE','.gitignore','.gitattributes','.editorconfig')) { $rule = 'unsupported-file-type' }
                     else {
                         $reader = New-Object IO.StreamReader($path, (New-Object Text.UTF8Encoding($false, $true)), $true)

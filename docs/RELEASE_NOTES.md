@@ -1,3 +1,12 @@
+# v2.0.0 · WebView2 现代桌面端架构与视觉体验重构
+
+2026-12-01：维护者授权正式发布。下载 `CodexProxyManager-v2.0.0-manager-only.zip` 与同名 `.zip.sha256`，完整解压并保留 EXE 同级的 `YamlDotNet.dll` 及三个 WebView2 SDK 文件；包内含 EXE、对应源码、文档、恢复工具及 GPL/MIT/WebView2 许可，不含 Mihomo、规则库、节点、订阅或账号。需要 Windows x64、.NET Framework 4.7.2+，以及自行准备的可信核心和代理来源（缺少系统 Edge WebView2 Runtime 时自动回退到旧版 WinForms 界面）。旧版本保留供回退。
+
+- **一体化 WebView2 六页工作区**：全新嵌入式 WebView2 界面，将连接概览、节点与策略、管理应用、代理档案、隐私与诊断、外观与帮助统一为单窗体工作区；前端全部 13 个静态资产经编译器内嵌进 EXE，通过锁定虚拟源拦截加载、严格零内联 CSP 且不暴露任何本地 HTTP 端口。
+- **全新视觉、主题与效率交互**：支持「曜石靛蓝 / 翡翠终端 / 北欧灰蓝 / 温润纸墨」4 套主题预设 × 跟随系统/深色/浅色三态切换与舒适/紧凑密度，自动同步 Windows DWM 标题栏；新增 60fps 实时上下行流量波形图（Sparkline）、概览页应用/档案就地快切、策略组内嵌钻取、节点卡片/表格双视图、`Ctrl+K` 全局命令面板与托盘迷你快切菜单。
+- **后端安全边界零退化与优雅回退**：新旧界面通过 `IManagerShell` 与 `ProfileService` 共享进程级代理会话、档案持久化、`CleanupPending` 清理重试、截图隐私 C# 侧全载荷脱敏与一次性令牌进程核验终止，绝不修改 Windows 系统代理；缺少系统 Runtime、初始化异常或显式传入 `--legacy-ui` 时自动回退到 WinForms 界面。
+- **离线可复现构建与许可合规**：固定 SHA-256 引入官方 `Microsoft.Web.WebView2 1.0.4370.26`（`net462` + `win-x64`）并附带 GPLv3 第 7 条链接附加许可；构建与包内 `source/` 源码重编继续零 Node、零 npm、零 `.NET SDK` 离线完成。`--preview` 与 `--preview --legacy-ui` 均仅使用隔离模拟数据。
+
 # v1.2.3 · 体验打磨与发布前验收
 
 v1.2.3 为待确认发布的本地候选版。Windows x64，需 .NET Framework 4.7.2+。完整解压并保留 EXE、同级 YamlDotNet.dll 和配套文件。管理器包不含核心、规则库、节点、订阅、账号或用户档案。

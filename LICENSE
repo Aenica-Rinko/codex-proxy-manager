@@ -672,3 +672,19 @@ may consider it more useful to permit linking proprietary applications with
 the library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
+
+Additional permission under GNU GPL version 3 section 7
+-----------------------------------------------------
+
+Copyright (c) 2026 Rinko.
+
+As copyright holder of Codex Proxy Manager, Rinko grants permission to link
+or combine this Program, or a modified version, with the Microsoft Edge
+WebView2 SDK and Runtime, and to convey the resulting work. The terms of GPL
+version 3 apply to all of the resulting work except for the WebView2 SDK and
+Runtime components, which remain governed by their own applicable terms.
+You must convey Corresponding Source for the GPL-covered parts as required
+by GPL version 3. This exception does not grant any rights in Microsoft's
+components or authorize redistribution beyond Microsoft's applicable terms.
+You may remove this additional permission from a copy of the Program as
+permitted by section 7.

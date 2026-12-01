@@ -13,6 +13,14 @@ try {
     $dependency = Join-Path $scratch 'YamlDotNet.dll'
     Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'third_party/YamlDotNet/YamlDotNet.dll') -Destination $dependency
     Assert-ReleaseSafety -Root $scratch -RelativePaths @('YamlDotNet.dll')
+    foreach ($name in $ManagerWebView2Hashes.Keys) {
+        $dll = Join-Path $scratch $name
+        Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) ('third_party/WebView2/' + $name)) -Destination $dll
+        Assert-ReleaseSafety -Root $scratch -RelativePaths @($name)
+        [IO.File]::WriteAllBytes($dll, [byte[]]@(1,2,3))
+        $badDll = @(Get-ReleaseSafetyFindings -Root $scratch -RelativePaths @($name))
+        Check ($badDll.Count -eq 1 -and $badDll[0].Rule -eq 'dependency-hash') 'Modified WebView2 dependency accepted'
+    }
     Copy-Item -LiteralPath $dependency -Destination (Join-Path $scratch 'other.dll')
     $finding = @(Get-ReleaseSafetyFindings -Root $scratch -RelativePaths @('other.dll'))
     Check ($finding.Count -eq 1 -and $finding[0].Rule -eq 'unsupported-file-type') 'Unexpected DLL name accepted'

@@ -12,7 +12,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $destination
     }
     # Canary files must never appear in the archive, even when inside the source tree.
-    foreach ($name in @('.env','.env.local','settings.json','node-preferences.json','ui-theme.txt','manager.log','CodexProxyManager.old.exe',
+    foreach ($name in @('.env','.env.local','settings.json','ui-preferences.json','node-preferences.json','ui-theme.txt','webview2-cache\fixture.txt','manager.log','CodexProxyManager.old.exe',
         'profiles\private.yaml','runtime\mihomo.exe','runtime\data\GeoSite.dat','src\CodexProxyManager\unlisted.cs',
         'app\settings.json','app\runtime\mihomo.exe','artifacts\old.zip','unlisted.txt')) {
         $path = Join-Path $fixture $name
@@ -36,7 +36,7 @@ try {
         if ($manifest.license -ne 'GPL-3.0-only' -or $manifest.author -ne 'Rinko' -or
             $manifest.includesCorrespondingSource -ne $true -or $manifest.sourceDirectory -ne 'source') { throw 'Invalid license/source metadata' }
         $topLevel = @($entryNames | ForEach-Object { $_.Split('/')[0] } | Sort-Object -Unique)
-        if (@(Compare-Object @('CodexProxyManager.exe','YamlDotNet.dll','third_party','LICENSE','README.md','docs','manifest.json','source','tools') $topLevel).Count) { throw 'Portable root is cluttered or incomplete' }
+        if (@(Compare-Object (@('CodexProxyManager.exe','YamlDotNet.dll','third_party','LICENSE','README.md','docs','manifest.json','source','tools') + @($ManagerWebView2Hashes.Keys)) $topLevel).Count) { throw 'Portable root is cluttered or incomplete' }
         $reader = New-Object IO.StreamReader($archive.GetEntry('LICENSE').Open())
         try { $licenseText = $reader.ReadToEnd() } finally { $reader.Dispose() }
         if ($licenseText -ne [IO.File]::ReadAllText((Join-Path $root 'LICENSE')) -or

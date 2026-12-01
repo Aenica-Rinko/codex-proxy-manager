@@ -14,7 +14,7 @@ namespace CodexProxyManager
         private readonly Func<ManagedApplication> application;
         private readonly Func<bool> active;
         private readonly Func<bool> cleanupPending;
-        private readonly DashboardForm dashboard;
+        private readonly IManagerShell dashboard;
         private readonly Label appLabel, rtcState, dnsState, quicState, result;
         private readonly UiButton edit, probe, logs, clear;
         private readonly CheckBox screenshot;
@@ -23,7 +23,7 @@ namespace CodexProxyManager
         private bool running;
 
         internal PrivacyCenterForm(Func<ManagedApplication> application, Func<bool> active,
-            string logsDirectory, DashboardForm dashboard, Action editApplication,
+            string logsDirectory, IManagerShell dashboard, Action editApplication,
             Func<bool> cleanupPending = null)
         {
             this.application = application;

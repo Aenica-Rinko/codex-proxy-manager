@@ -4,6 +4,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Text;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace CodexProxyManager
@@ -44,6 +46,78 @@ namespace CodexProxyManager
                 if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
             }
             finally { if (File.Exists(temporary) && PrivacyLog.SafePath(temporary)) File.Delete(temporary); }
+        }
+    }
+
+    internal sealed class UiPreferences
+    {
+        public string mode { get; set; }
+        public string preset { get; set; }
+        public string density { get; set; }
+        public string nodeView { get; set; }
+        internal static UiPreferences Default()
+        { return new UiPreferences { mode = "system", preset = "obsidian", density = "comfortable", nodeView = "list" }; }
+        internal void Validate()
+        {
+            if ((mode != "system" && mode != "light" && mode != "dark") ||
+                (preset != "obsidian" && preset != "emerald" && preset != "nordic" && preset != "paper") ||
+                (density != "comfortable" && density != "compact") || (nodeView != "cards" && nodeView != "list"))
+                throw new InvalidDataException("外观偏好无效。");
+        }
+    }
+
+    internal sealed class UiPreferencesStore
+    {
+        private readonly string root, path;
+        internal UiPreferencesStore(string root)
+        { this.root = root; path = Path.Combine(root, "ui-preferences.json"); }
+        internal UiPreferences Read()
+        {
+            if (!PrivacyLog.SafePath(path)) throw new InvalidDataException();
+            FileStream input;
+            try { input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read); }
+            catch (FileNotFoundException) { return FromLegacy(); }
+            catch (DirectoryNotFoundException) { return FromLegacy(); }
+            using (input)
+            {
+                byte[] bytes = new byte[4097];
+                int length = 0, read;
+                while (length < bytes.Length && (read = input.Read(bytes, length, bytes.Length - length)) > 0) length += read;
+                if (length > 4096) throw new InvalidDataException();
+                string json = new UTF8Encoding(false, true).GetString(bytes, 0, length).TrimStart('\uFEFF');
+                var codec = new JavaScriptSerializer { MaxJsonLength = 4096, RecursionLimit = 4 };
+                var fields = codec.DeserializeObject(json) as Dictionary<string, object>;
+                if (fields == null || fields.Count != 4 || !fields.ContainsKey("mode") ||
+                    !fields.ContainsKey("preset") || !fields.ContainsKey("density") || !fields.ContainsKey("nodeView"))
+                    throw new InvalidDataException();
+                var value = codec.Deserialize<UiPreferences>(json);
+                value.Validate();
+                return value;
+            }
+        }
+        private UiPreferences FromLegacy()
+        {
+            var value = UiPreferences.Default();
+            string legacy = Path.Combine(root, "ui-theme.txt");
+            if (!PrivacyLog.SafePath(legacy)) throw new InvalidDataException();
+            if (File.Exists(legacy)) value.mode = new ThemePreference(root).Read() ? "light" : "dark";
+            return value;
+        }
+        internal void Save(UiPreferences value)
+        {
+            value.Validate();
+            Read(); // Fail closed on linked, corrupt or oversized files.
+            Directory.CreateDirectory(root);
+            string temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                    writer.Write(new JavaScriptSerializer().Serialize(value));
+                Read();
+                if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
+            }
+            finally { if (PrivacyLog.SafePath(temporary) && File.Exists(temporary)) File.Delete(temporary); }
         }
     }
 

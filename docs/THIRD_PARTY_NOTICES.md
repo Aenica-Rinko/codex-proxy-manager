@@ -26,6 +26,18 @@ https://github.com/aaubry/YamlDotNet/tree/v16.3.0 . No geodata is bundled.
 This inventory describes package contents,
 not a legal opinion or an audit of user-supplied runtime components.
 
+## Microsoft Edge WebView2 SDK (v2.0.0)
+
+The x64 package contains the two .NET Framework SDK assemblies and native
+x64 loader from Microsoft.Web.WebView2 1.0.4370.26. See
+[the pinned SDK inventory](../third_party/WebView2/README.md) in the source
+tree and `third_party/WebView2/LICENSE.txt` for Microsoft's original license.
+Each of the three DLL hashes is verified at build and package time. The
+separately licensed Microsoft Edge WebView2 Runtime is **not** redistributed.
+Rinko's GPLv3 section 7 additional permission for linking to the SDK and
+Runtime appears at the end of LICENSE. It does not change the terms of any
+Microsoft component.
+
 ## Mihomo runtime (not bundled)
 
 This project can run an unmodified Mihomo executable as a separate process and

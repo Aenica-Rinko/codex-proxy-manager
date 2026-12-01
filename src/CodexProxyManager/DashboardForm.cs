@@ -11,23 +11,23 @@ using System.Windows.Forms;
 
 namespace CodexProxyManager
 {
-    internal sealed class DashboardForm : Form
+    internal sealed class DashboardForm : Form, IManagerShell
     {
-        internal event EventHandler StartRequested;
-        internal event EventHandler StopRequested;
-        internal event EventHandler TestRequested;
-        internal event EventHandler FastestRequested;
-        internal event EventHandler RefreshProvidersRequested;
-        internal event EventHandler ProfilesRequested;
-        internal event EventHandler ApplicationsRequested;
-        internal event EventHandler ProcessesRequested;
-        internal event EventHandler DiagnosticsRequested;
-        internal event EventHandler GroupsRequested;
-        internal event EventHandler PrivacyRequested;
+        public event EventHandler StartRequested;
+        public event EventHandler StopRequested;
+        public event EventHandler TestRequested;
+        public event EventHandler FastestRequested;
+        public event EventHandler RefreshProvidersRequested;
+        public event EventHandler ProfilesRequested;
+        public event EventHandler ApplicationsRequested;
+        public event EventHandler ProcessesRequested;
+        public event EventHandler DiagnosticsRequested;
+        public event EventHandler GroupsRequested;
+        public event EventHandler PrivacyRequested;
         internal event EventHandler ScreenshotPrivacyChanged;
-        internal event EventHandler ExitRequested;
-        internal event Action<string> NodeSwitchRequested;
-        internal event Action<string> NodeProbeRequested;
+        public event EventHandler ExitRequested;
+        public event Action<string> NodeSwitchRequested;
+        public event Action<string> NodeProbeRequested;
 
         private readonly Label statusValue;
         private readonly Label nodeValue;
@@ -74,7 +74,7 @@ namespace CodexProxyManager
         private readonly UiButton guideButton;
         private bool screenshotPrivacy;
         private string applicationName = "Codex";
-        internal bool ScreenshotPrivacy { get { return screenshotPrivacy; } }
+        public bool ScreenshotPrivacy { get { return screenshotPrivacy; } }
         private string localProxyEndpoint = "127.0.0.1:17890";
         private string activeProfileName = "默认档案";
         private bool busy;
@@ -100,6 +100,10 @@ namespace CodexProxyManager
         private readonly SessionHistory history = new SessionHistory();
         private ThemePreference themePreference;
         private float layoutScale = 1F;
+
+        public Form Window { get { return this; } }
+
+        public IEnumerable<string> FavoriteNodes() { return favorites.ToArray(); }
 
         internal DashboardForm()
         {
@@ -809,7 +813,7 @@ namespace CodexProxyManager
             base.ScaleControl(factor, specified);
         }
 
-        internal void SetThemePreferenceRoot(string userRoot)
+        public void SetThemePreferenceRoot(string userRoot)
         {
             try { themePreference = new ThemePreference(userRoot); SetLightTheme(themePreference.Read(), false); }
             catch { history.Add(SessionEvent.ThemeNotSaved); }
@@ -882,7 +886,7 @@ namespace CodexProxyManager
             readinessCard.Invalidate();
         }
 
-        internal void RecordEvent(SessionEvent kind) { history.Add(kind); }
+        public void RecordEvent(SessionEvent kind) { history.Add(kind); }
 
         private void ShowHistory()
         {
@@ -1030,13 +1034,13 @@ namespace CodexProxyManager
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, string lParam);
 
-        internal void UpdateStatus(bool isActive, string status, string node, double downBytes, double upBytes,
+        public void UpdateStatus(bool isActive, string status, string node, double downBytes, double upBytes,
             long downTotal, long upTotal, int connections, bool isCleanupPending = false)
         {
             UpdateStatusWithIndicator(isActive, status, node, downBytes, upBytes, downTotal, upTotal, connections, isCleanupPending, null);
         }
 
-        internal void UpdateStatusWithIndicator(bool isActive, string status, string node, double downBytes, double upBytes,
+        public void UpdateStatusWithIndicator(bool isActive, string status, string node, double downBytes, double upBytes,
             long downTotal, long upTotal, int connections, bool isCleanupPending, EntryIndicator? entryIndicator)
         {
             bool activeChanged = active != isActive;
@@ -1059,19 +1063,19 @@ namespace CodexProxyManager
             UpdateButtons();
         }
 
-        internal void SetLocalProxyEndpoint(string endpoint)
+        public void SetLocalProxyEndpoint(string endpoint)
         {
             if (!String.IsNullOrWhiteSpace(endpoint)) localProxyEndpoint = endpoint;
             UpdateFooter();
         }
 
-        internal void SetProfileName(string profileName)
+        public void SetProfileName(string profileName)
         {
             if (!String.IsNullOrWhiteSpace(profileName)) activeProfileName = profileName;
             UpdateFooter();
         }
 
-        internal void SetApplicationName(string name)
+        public void SetApplicationName(string name)
         {
             applicationName = name;
             Text = screenshotPrivacy ? AppInfo.Title : AppInfo.Title + " · " + name;
@@ -1079,21 +1083,21 @@ namespace CodexProxyManager
             UpdateButtons();
         }
 
-        internal void SetReadiness(LaunchReadiness value)
+        public void SetReadiness(LaunchReadiness value)
         {
             readiness = value ?? LaunchReadiness.Checking();
             ApplyReadinessAccent();
             UpdateButtons();
         }
 
-        internal void UpdateNodes(IList<NodeInfo> nodes, string current)
+        public void UpdateNodes(IList<NodeInfo> nodes, string current)
         {
             catalog = nodes.Select(n => new NodeInfo { Name = n.Name, Type = n.Type, Delay = n.Delay }).ToList();
             catalogCurrent = current;
             RenderNodes();
         }
 
-        internal void SetNodeProfile(string userRoot, string profileId)
+        public void SetNodeProfile(string userRoot, string profileId)
         {
             nodePreferences = new NodePreferences(Path.Combine(userRoot, "node-preferences.json"), profileId);
             catalog.Clear();
@@ -1170,7 +1174,7 @@ namespace CodexProxyManager
             UpdateButtons();
         }
 
-        internal void SetBusy(bool value, string message)
+        public void SetBusy(bool value, string message)
         {
             busy = value;
             busyMessage = value ? (screenshotPrivacy ? "正在处理，请稍候…" : message) : null;
@@ -1179,7 +1183,7 @@ namespace CodexProxyManager
             UpdateButtons();
         }
 
-        internal bool TryShowFeedback(string message, ToolTipIcon kind)
+        public bool TryShowFeedback(string message, ToolTipIcon kind)
         {
             if (!Visible || WindowState == FormWindowState.Minimized || Form.ActiveForm != this || kind == ToolTipIcon.Error) return false;
             ShowInlineFeedback(message, kind);
@@ -1202,7 +1206,7 @@ namespace CodexProxyManager
             UpdateFooter();
         }
 
-        internal void ShowDashboard()
+        public void ShowDashboard()
         {
             if (!Visible) Show();
             WindowState = FormWindowState.Normal;
@@ -1247,7 +1251,7 @@ namespace CodexProxyManager
             if (processesButton != null) processesButton.Enabled = !busy && !active && !cleanupPending && !screenshotPrivacy;
         }
 
-        internal void SetScreenshotPrivacy(bool enabled)
+        public void SetScreenshotPrivacy(bool enabled)
         {
             if (screenshotPrivacy == enabled) return;
             screenshotPrivacy = enabled;

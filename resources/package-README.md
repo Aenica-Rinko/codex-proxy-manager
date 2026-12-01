@@ -1,6 +1,6 @@
 # Codex Proxy Manager
 
-Windows 应用专用代理管理器 · v1.2.3 · Rinko · GPL-3.0-only。
+Windows 应用专用代理管理器 · v2.0.0 · Rinko · GPL-3.0-only（含 WebView2 链接附加许可）。
 
 双击本目录的 **CodexProxyManager.exe** 打开管理面板。打开面板不会自动启动代理或目标应用；主按钮按检查结果显示“启动应用并连接”“恢复代理”或处理说明。只有主动点击启动／恢复才开启会话。
 
@@ -19,6 +19,7 @@ Windows 应用专用代理管理器 · v1.2.3 · Rinko · GPL-3.0-only。
 
 - `CodexProxyManager.exe`：唯一启动入口，版本更新不再更改文件名。
 - `YamlDotNet.dll`：随包提供的固定版本 YAML 解析库；许可证位于 `third_party/YamlDotNet/LICENSE.txt`。
+- `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll`、`WebView2Loader.dll`：随包提供的固定版 x64 SDK 文件。许可证位于 `third_party/WebView2/LICENSE.txt`；系统 Runtime 不随包。
 - `runtime/`：用户自行准备的核心和规则文件。
 - `docs/`：使用、隐私、升级及技术文档。
 - `tools/`：需要时手动使用的网络恢复工具，不会自动执行。
@@ -33,6 +34,6 @@ Windows 应用专用代理管理器 · v1.2.3 · Rinko · GPL-3.0-only。
 
 v0.11.0 使用固定左侧导航与顶部启动/停止操作。“隐私保护”中查看请求状态、运行兼容浏览器的隔离本地测试、管理日志；右下角“截图隐私模式”隐藏界面私人信息。新日志默认减少留存，但旧日志没有被追溯脱敏。没有凭据加密或系统级防直连保证。
 
-v1.2.3 统一深浅标题栏和托盘状态灯。运行时可双击节点或按 Enter 切换，右键打开节点操作，搜索框 Esc 清空；常规前台反馈显示在面板底部。若显示“清理未完成”，请点击“重试停止代理”。此前的商店或游戏变慢已解决，维护者确认当时是本地网速问题。独立干净 Windows、真实多屏 DPI 与公网零泄漏认证仍未全部完成。没有安装器、自动更新或代码签名；不要为了运行本项目关闭系统安全保护。
+v2.0.0 默认打开 WebView2 工作区。按 Ctrl+K 打开命令面板；节点可双击或按 Enter 切换，右键打开操作。若显示“清理未完成”，请点击“重试停止代理”。没有 Runtime 时自动使用旧版界面，也可传入 `--legacy-ui`；`--preview` 只加载模拟数据。没有安装器、自动更新或代码签名；不要为了运行本项目关闭系统安全保护。
 
 [详细手册](docs/USER_GUIDE.md) · [版本说明](docs/RELEASE_NOTES.md) · [项目与反馈](https://github.com/Aenica-Rinko/codex-proxy-manager)

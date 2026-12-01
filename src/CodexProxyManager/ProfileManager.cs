@@ -479,21 +479,7 @@ namespace CodexProxyManager
         }
 
         private static ManagerSettings LoadSettingsOrDefault(string userRoot)
-        {
-            string path = Path.Combine(userRoot, "settings.json");
-            if (File.Exists(path)) return StartupConfiguration.ReadSettings(path);
-            return new ManagerSettings
-            {
-                SchemaVersion = 1,
-                ActiveProfileId = "",
-                AutoSelectFastest = false,
-                AutoFailover = false,
-                MixedPort = 17890,
-                ControllerPort = 19090,
-                ControllerSecret = Guid.NewGuid().ToString("N"),
-                Profiles = new List<ProxyProfileDefinition>()
-            };
-        }
+        { return new ProfileService(null, userRoot).Read(true); }
 
         private void RefreshProfileList()
         {
@@ -533,7 +519,7 @@ namespace CodexProxyManager
         {
             ProfileListItem item = profileList.SelectedItem as ProfileListItem;
             if (item == null) return;
-            if (!CommitChange(delegate { settings.ActiveProfileId = item.Profile.Id; FollowActiveProfile(); })) return;
+            if (!CommitChange(delegate { ProfileService.Activate(settings, item.Profile.Id); })) return;
             changed = true;
             SetStatus("已选择“" + item.Profile.Name + "”。关闭窗口后即可使用。", true);
             RefreshProfileList();
@@ -552,12 +538,7 @@ namespace CodexProxyManager
             DialogResult confirm = MessageBox.Show("从列表中移除“" + item.Profile.Name + "”？\n配置文件会保留，避免误删凭据。",
                 "移除代理档案", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (confirm != DialogResult.Yes) return;
-            if (!CommitChange(delegate
-            {
-                settings.Profiles.Remove(item.Profile);
-                if (String.Equals(settings.ActiveProfileId, item.Profile.Id, StringComparison.OrdinalIgnoreCase))
-                    settings.ActiveProfileId = settings.Profiles[0].Id;
-            })) return;
+            if (!CommitChange(delegate { ProfileService.Delete(settings, item.Profile.Id); })) return;
             changed = true;
             SetStatus("档案已从列表移除，原文件仍保留在用户目录。", true);
             RefreshProfileList();
@@ -566,138 +547,46 @@ namespace CodexProxyManager
         private async void AddProfile(object sender, EventArgs e)
         {
             if (importRunning) return;
-            ImportedLocalProfile imported = null;
-            ImportedLocalProfile pendingFiles = null;
             try
             {
-                string name = profileNameBox.Text.Trim();
-                if (String.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("请填写档案名称。");
-                string id = "profile-" + Guid.NewGuid().ToString("N");
-                string profileDirectory = Path.Combine(userRoot, "profiles", id);
-                string relativeConfig = Path.Combine("profiles", id, "config.yaml");
-                string configPath = StartupConfiguration.ResolveUserPath(userRoot, relativeConfig);
-                pendingFiles = new ImportedLocalProfile { ConfigPath = configPath, ProfileDirectory = profileDirectory };
-                string kind;
-                string yaml;
-
-                if (sourceTypeBox.SelectedIndex == 0)
-                {
-                    string url = subscriptionUrlBox.Text.Trim();
-                    Uri parsed;
-                    if (!Uri.TryCreate(url, UriKind.Absolute, out parsed) ||
-                        !(parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps))
-                        throw new InvalidOperationException("请输入有效的 HTTP 或 HTTPS 订阅地址。");
-                    kind = "subscription";
-                    yaml = ProviderConfigFactory.BuildHttpProvider(url, id, settings.MixedPort);
-                }
-                else if (sourceTypeBox.SelectedIndex == 1)
-                {
-                    string links = linksBox.Text.Trim();
-                    if (String.IsNullOrWhiteSpace(links)) throw new InvalidOperationException("请粘贴分享链接或 Base64 内容。");
-                    if (!LooksLikeProviderContent(links))
-                        throw new InvalidOperationException("内容不像分享链接或 Base64 订阅，请检查后重试。");
-                    kind = "share-links";
-                    string providerDirectory = Path.Combine(userRoot, "core-data", "providers");
-                    if (!PrivacyLog.SafePath(providerDirectory)) throw new InvalidDataException("provider 目录包含链接，未保存分享链接。");
-                    Directory.CreateDirectory(providerDirectory);
-                    if (Encoding.UTF8.GetByteCount(links) > LocalFileImport.MaximumBytes)
-                        throw new InvalidDataException("分享内容超过 10 MiB，未保存。");
-                    pendingFiles.ProviderPath = StartupConfiguration.ResolveUserPath(userRoot, Path.Combine("core-data", "providers", id + ".txt"));
-                    LocalFileImport.CreateFile(pendingFiles.ProviderPath, links + Environment.NewLine, delegate { pendingFiles.ProviderCreated = true; });
-                    yaml = ProviderConfigFactory.BuildFileProvider(id, settings.MixedPort);
-                }
+                var service = new ProfileService(projectRoot, userRoot);
+                var draft = new ProfileDraft { Name = profileNameBox.Text };
+                if (sourceTypeBox.SelectedIndex == 0) { draft.Kind = "subscription"; draft.Value = subscriptionUrlBox.Text.Trim(); }
+                else if (sourceTypeBox.SelectedIndex == 1) { draft.Kind = "share-links"; draft.Value = linksBox.Text.Trim(); }
                 else if (sourceTypeBox.SelectedIndex == 2)
                 {
-                    string host = localHostBox.Text.Trim();
-                    int port = Convert.ToInt32(localPortBox.Value);
-                    if (String.IsNullOrWhiteSpace(host)) throw new InvalidOperationException("请填写本地代理地址。");
-                    if (port == settings.MixedPort || port == settings.ControllerPort)
-                        throw new InvalidOperationException("上游端口不能与管理器本地端口相同。");
-                    kind = "local-upstream";
-                    yaml = MihomoConfigFactory.BuildLocalUpstream(localTypeBox.SelectedIndex == 1 ? "http" : "socks5",
-                        host, port, localUserBox.Text, localPasswordBox.Text, settings.MixedPort);
+                    draft.Kind = "local-upstream"; draft.Host = localHostBox.Text.Trim(); draft.Port = (int)localPortBox.Value;
+                    draft.Protocol = localTypeBox.SelectedIndex == 1 ? "http" : "socks5";
+                    draft.Username = localUserBox.Text; draft.Password = localPasswordBox.Text;
                 }
                 else if (sourceTypeBox.SelectedIndex == 3)
                 {
-                    string host = externalHostBox.Text.Trim();
-                    int port = Convert.ToInt32(externalPortBox.Value);
-                    if (String.IsNullOrWhiteSpace(host)) throw new InvalidOperationException("请填写外部客户端的本地流量地址。");
-                    if (port == settings.MixedPort || port == settings.ControllerPort)
-                        throw new InvalidOperationException("外部客户端流量端口不能与管理器本地端口相同。");
-                    kind = "external-mihomo";
-                    yaml = MihomoConfigFactory.BuildLocalUpstream("http", host, port, "", "", settings.MixedPort);
+                    draft.Kind = "external-mihomo"; draft.Host = externalHostBox.Text.Trim(); draft.Port = (int)externalPortBox.Value;
+                    draft.Group = externalGroupBox.Text.Trim(); draft.Controller = externalControllerBox.Text; draft.Secret = externalSecretBox.Text;
                 }
                 else if (sourceTypeBox.SelectedIndex == 4)
                 {
+                    draft.Kind = "local-file";
                     string source = filePathBox.Text;
                     if (String.IsNullOrWhiteSpace(source)) throw new InvalidOperationException("请先选择本地代理文件。");
-                    int mixedPort = settings.MixedPort;
-                    importRunning = true;
-                    Enabled = false;
+                    importRunning = true; Enabled = false;
                     SetStatus("正在离线读取并校验节点，请稍候…", true);
-                    LocalImportPreview preview = await Task.Run(delegate
-                    {
-                        return LocalFileImport.Analyze(source, delegate(string snapshot)
-                        { return LocalFileImport.ValidateWithCore(projectRoot, userRoot, snapshot); });
-                    });
+                    draft.Preview = await Task.Run(() => service.Analyze(source));
                     Enabled = true;
-                    using (var confirmation = new ImportPreviewForm(preview))
-                    {
+                    using (var confirmation = new ImportPreviewForm(draft.Preview))
                         if (confirmation.ShowDialog(this) != DialogResult.OK)
                         { SetStatus("已取消导入，没有新增档案；原文件未修改。", true); return; }
-                    }
                     Enabled = false;
-                    imported = LocalFileImport.SavePreview(userRoot, preview, mixedPort);
-                    id = imported.Id;
-                    relativeConfig = imported.RelativeConfig;
-                    configPath = imported.ConfigPath;
-                    kind = "local-file";
-                    yaml = null;
                 }
-                else throw new InvalidOperationException("请选择节点来源。");
-
-                if (imported == null)
-                {
-                    if (Directory.Exists(profileDirectory)) throw new IOException("档案目录已存在，未覆盖。");
-                    Directory.CreateDirectory(profileDirectory);
-                    pendingFiles.ProfileDirectoryCreated = true;
-                    LocalFileImport.CreateFile(configPath, yaml, delegate { pendingFiles.ConfigCreated = true; });
-                }
-                ProxyProfileDefinition profile = new ProxyProfileDefinition
-                {
-                    Id = id,
-                    Name = name,
-                    Kind = kind,
-                    ConfigFile = relativeConfig,
-                    ProxyGroupName = imported != null ? imported.EntryGroup : sourceTypeBox.SelectedIndex == 3 ? externalGroupBox.Text.Trim() : "Codex Proxy",
-                    NodeControllerUrl = sourceTypeBox.SelectedIndex == 3
-                        ? StartupConfiguration.NormalizeControllerUrl(externalControllerBox.Text) : "",
-                    NodeControllerSecret = sourceTypeBox.SelectedIndex == 3 ? externalSecretBox.Text : ""
-                };
-                if (!CommitChange(delegate
-                {
-                    settings.Profiles.Add(profile);
-                    settings.ActiveProfileId = id;
-                    FollowActiveProfile();
-                })) return;
-                if (imported != null) imported.Committed = true;
-                else pendingFiles.Committed = true;
+                if (!CommitChangeWithSave(delegate { service.Add(settings, draft, delegate { SaveSettings(); }); }, false)) return;
                 changed = true;
                 ClearEditor();
-                SetStatus(imported == null ? "档案已保存并设为当前。" : "已导入 " + imported.NodeCount + " 个节点、" + imported.GroupCount + " 个原策略组；原文件未修改。", true);
+                SetStatus(draft.Preview == null ? "档案已保存并设为当前。" :
+                    "已导入 " + draft.Preview.NodeCount + " 个节点、" + draft.Preview.GroupCount + " 个原策略组；原文件未修改。", true);
                 RefreshProfileList();
             }
-            catch (Exception ex)
-            {
-                SetStatus(ex.Message, false);
-            }
-            finally
-            {
-                if (imported != null) imported.Dispose();
-                if (pendingFiles != null) pendingFiles.Dispose();
-                importRunning = false;
-                if (!IsDisposed) Enabled = true;
-            }
+            catch (Exception ex) { SetStatus(ex.Message, false); }
+            finally { importRunning = false; if (!IsDisposed) Enabled = true; }
         }
 
         private void SaveSettings()
@@ -706,16 +595,18 @@ namespace CodexProxyManager
             bool previousFastest = settings.AutoSelectFastest, previousFailover = settings.AutoFailover;
             settings.AutoSelectFastest = autoFastestBox.Checked;
             settings.AutoFailover = autoFailoverBox.Checked;
-            try { StartupConfiguration.WriteSettings(Path.Combine(userRoot, "settings.json"), settings); }
+            try { new ProfileService(projectRoot, userRoot).Save(settings); }
             catch { settings.AutoSelectFastest = previousFastest; settings.AutoFailover = previousFailover; throw; }
             if (optionsChanged) changed = true;
         }
 
-        private bool CommitChange(Action change)
+        private bool CommitChange(Action change) { return CommitChangeWithSave(change, true); }
+
+        private bool CommitChangeWithSave(Action change, bool save)
         {
             var serializer = new JavaScriptSerializer();
             ManagerSettings previous = serializer.Deserialize<ManagerSettings>(serializer.Serialize(settings));
-            try { change(); SaveSettings(); return true; }
+            try { change(); if (save) SaveSettings(); return true; }
             catch
             {
                 settings = previous;
@@ -723,12 +614,6 @@ namespace CodexProxyManager
                 SetStatus("设置保存失败，内存中的档案列表已恢复；请检查目录权限后重试。", false);
                 return false;
             }
-        }
-
-        private void FollowActiveProfile()
-        {
-            ApplicationConfiguration.Normalize(settings);
-            settings.Applications.Find(delegate(ManagedApplication app) { return app.Id == settings.ActiveApplicationId; }).ProfileId = null;
         }
 
         private void ProfileManagerClosing(object sender, FormClosingEventArgs e)
@@ -788,25 +673,10 @@ namespace CodexProxyManager
             SetStatus("正在检查本次填写的上游端口…", true);
             try
             {
-                bool reachable = await Task.Run(delegate
-                {
-                    using (var client = new TcpClient())
-                    {
-                        try
-                        {
-                            IAsyncResult pending = client.BeginConnect(host, port, null, null);
-                            using (pending.AsyncWaitHandle)
-                            {
-                                if (!pending.AsyncWaitHandle.WaitOne(1800)) return false;
-                                client.EndConnect(pending);
-                                return true;
-                            }
-                        }
-                        catch { return false; }
-                    }
-                });
+                bool reachable = await Task.Run(() => ProfileService.ProbePort(host, port));
                 if (!IsDisposed) SetStatus(reachable ? "本次端口连接成功；不代表代理协议或外网可用。" : "本次端口无法连接或超时。", reachable);
             }
+            catch { if (!IsDisposed) SetStatus("本次端口检查失败；只支持本地回环地址。", false); }
             finally
             {
                 localTestRunning = false;
@@ -827,7 +697,7 @@ namespace CodexProxyManager
                 if (String.IsNullOrWhiteSpace(baseUrl)) throw new InvalidOperationException("请填写控制接口地址。");
                 string secret = externalSecretBox.Text;
                 SetStatus("正在检查控制接口，可继续操作窗口；结果对应本次点击时填写的地址。", true);
-                int selectors = await Task.Run(delegate { return ControllerProbe.Check(baseUrl, secret, 2500); });
+                int selectors = await Task.Run(() => ProfileService.ProbeController(baseUrl, secret));
                 if (!IsDisposed) SetStatus("本次接口检查成功，发现 " + selectors + " 个可切换策略组；不代表外网可用。", true);
             }
             catch (Exception ex)
@@ -839,20 +709,6 @@ namespace CodexProxyManager
                 controllerTestRunning = false;
                 SetTestButtonPending(trigger, false, buttonText);
             }
-        }
-
-        private static bool LooksLikeProviderContent(string value)
-        {
-            string lower = value.ToLowerInvariant();
-            if (lower.Contains("://")) return true;
-            string compact = new string(value.Where(delegate(char c) { return !Char.IsWhiteSpace(c); }).ToArray());
-            if (compact.Length < 24 || compact.Length % 4 != 0) return false;
-            foreach (char c in compact)
-            {
-                if (!(Char.IsLetterOrDigit(c) || c == '+' || c == '/' || c == '=' || c == '-' || c == '_'))
-                    return false;
-            }
-            return true;
         }
 
         private void ClearEditor()

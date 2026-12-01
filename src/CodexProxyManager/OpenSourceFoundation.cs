@@ -86,7 +86,11 @@ namespace CodexProxyManager
                 if (!ProfileManagerForm.ShowManager(projectRoot, userRoot, true)) return null;
             }
 
-            ManagerSettings settings = ReadSettings(settingsPath);
+            return FromSettings(projectRoot, userRoot, ReadSettings(settingsPath));
+        }
+
+        internal static StartupProfile FromSettings(string projectRoot, string userRoot, ManagerSettings settings)
+        {
             ValidateSettings(settings);
             ManagedApplication application = settings.Applications.Find(delegate(ManagedApplication item)
             { return item.Id == settings.ActiveApplicationId; });

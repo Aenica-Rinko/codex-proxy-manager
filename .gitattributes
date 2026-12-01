@@ -8,3 +8,4 @@
 *.ico binary
 *.metadb binary
 *.dat binary
+third_party/WebView2/LICENSE.txt -text

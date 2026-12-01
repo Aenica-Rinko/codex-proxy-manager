@@ -161,7 +161,25 @@ UnitOnly tests omit installed-Codex and core-dependent integration; the complete
 test mode retains those checks. Earlier releases have passed hosted CI; a new
 local revision is not validated there until its own run passes. The project's original source is GPL-3.0-only,
 attributed to Rinko; third-party licenses remain separate. Public distribution
-remains gated by RELEASE_CHECKLIST.md; the v1.2.3 candidate is an unsigned manager-only package.
+remains gated by RELEASE_CHECKLIST.md; v2.0.0 is an unsigned manager-only package.
+
+## v2.0 WebView2 shell
+
+`IManagerShell` connects the legacy WinForms and the WebView2 renderer to the
+same `ManagerContext`, workers, tray, and session coordinator. The latter is
+still the authority for cleanup, readiness, and session transition rules.
+`ProfileService` owns profile draft validation, topology staging, persistence,
+and loopback probes for both UIs. There is no loopback web server for the UI.
+
+The shell intercepts resources for its embedded HTTPS origin and fails closed
+for unlisted paths, other origins, frames, popups, and downloads. Resource
+names are whitelisted in the compiler and package scripts; a strict CSP
+blocks inline script and direct connections. `WebUiBridge` admits only typed,
+explicit RPC routes and keeps raw service DTOs and errors out of events.
+Opaque node IDs and one-use reviewed process tokens are resolved in C#.
+Native dialogs mediate all renderer-requested file choices and process
+termination. `UiPreferencesStore` and the WebView2 cache use safe paths in
+the user data root; the preview uses its own ephemeral directory instead.
 
 ## v0.10.1 acceptance fix
 

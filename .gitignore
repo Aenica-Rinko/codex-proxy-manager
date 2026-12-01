@@ -6,6 +6,10 @@ settings.json
 node-preferences.json
 ui-theme.txt
 ui-theme.txt.tmp-*
+ui-preferences.json
+ui-preferences.json.tmp-*
+webview2-cache/
+node_modules/
 profiles/
 
 # Runtime state, logs, and caches
