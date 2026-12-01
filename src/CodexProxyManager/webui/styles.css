@@ -135,6 +135,10 @@ button[aria-pressed=true] {border-color:var(--accent);color:var(--accent);}
 .toggle input::after {content:"";position:absolute;top:2px;left:3px;width:13px;height:13px;border-radius:50%;background:var(--sub);transition:transform 140ms;}
 .toggle input:checked {background:var(--key);border-color:var(--key);}
 .toggle input:checked::after {background:var(--bl);transform:translateX(13px);}
+.app-browser-options[data-native="true"] .toggle input:disabled {background:var(--raised);border-color:var(--sub);}
+.app-browser-options[data-native="true"] .toggle input:disabled::after {background:var(--sub);}
+.in-app-entry {align-items:end;}
+.in-app-entry .field {flex:1 1 190px;}
 .node-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
 .node-tile {border:1px solid var(--line);background:var(--raised);padding:12px;border-radius:8px;display:grid;gap:8px;overflow-wrap:anywhere;}
 .node-name {background:transparent;border-color:transparent;text-align:left;overflow-wrap:anywhere;max-width:100%;}

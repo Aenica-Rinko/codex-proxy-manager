@@ -153,7 +153,7 @@ namespace CodexProxyManager
             text.AppendLine();
             text.AppendLine("3. 选择应用并启动");
             text.AppendLine("打开管理器或保存设置只进入管理面板；仅主动点击“启动 / 恢复”才开启会话。应用未运行时启动它，匹配参数运行时只恢复代理。默认入口是 Codex，也可以添加兼容的 EXE。");
-            text.AppendLine("首次需退出普通方式启动的应用；匹配端口与隐私参数的 Chromium/Electron 应用之后可直接恢复。环境变量模式或参数变更仍需重启，不是任意游戏/UWP 的透明代理。");
+            text.AppendLine("Chromium/Electron 需从管理器启动；匹配端口和隐私参数时可直接恢复。环境变量模式仍需重启。应用内置代理模式可免重启，但需在客户端手动配置本地 SOCKS5 / HTTP；不是透明代理。");
             text.AppendLine();
             text.AppendLine("4. 验证与排障");
             text.AppendLine("查看连接状态和节点列表；异常时用连接诊断。节点探测成功不等于应用可登录。");

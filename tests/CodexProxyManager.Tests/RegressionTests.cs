@@ -46,8 +46,19 @@ namespace CodexProxyManager
         {
             if (args.Length == 2 && args[0] == "--webui-link-check") return WebUiBridgeTests.LinkCheck(args[1]);
             if (args.Length == 2 && args[0] == "--webui-smoke") return WebUiBridgeTests.Smoke(args[1]);
+            if (args.Length == 2 && args[0] == "--process-scope-fixture")
+            {
+                if (Directory.Exists(args[1]) || !PrivacyLog.SafePath(args[1])) return 2;
+                RunningApplicationTests.WriteScopeFixture(args[1]);
+                return 0;
+            }
             if (Array.IndexOf(args, "--hold-proxy-fixture") >= 0)
             {
+                // Model a native client's own proxy setting independently of launch-time proxy variables.
+                int manualPort;
+                string proxy = args.Length == 2 && args[0] == "--hold-proxy-fixture" &&
+                    Int32.TryParse(args[1], out manualPort) && manualPort >= 1024 && manualPort <= 65535 ?
+                    "http://127.0.0.1:" + manualPort : Environment.GetEnvironmentVariable("HTTP_PROXY");
                 Console.WriteLine("READY");
                 string action;
                 while ((action = Console.ReadLine()) == "probe")
@@ -55,7 +66,7 @@ namespace CodexProxyManager
                     try
                     {
                         var request = (HttpWebRequest)WebRequest.Create("http://203.0.113.1/resume-fixture");
-                        request.Proxy = new WebProxy(Environment.GetEnvironmentVariable("HTTP_PROXY"));
+                        request.Proxy = new WebProxy(proxy);
                         request.Timeout = request.ReadWriteTimeout = 3000;
                         using (var response = request.GetResponse())
                         using (var reader = new StreamReader(response.GetResponseStream()))
@@ -109,6 +120,7 @@ namespace CodexProxyManager
                 PrivacyTests.Run(scratch);
                 PrivacyUiTests.Run(scratch);
                 RunningApplicationTests.Run(scratch);
+                RunningApplicationTests.TestProcessScope(scratch);
                 ReviewTests.Run(scratch);
                 ServiceTests.Run(scratch);
                 LocalFileImportTests.Run(scratch);
@@ -264,63 +276,8 @@ namespace CodexProxyManager
                     Console.WriteLine("PASS custom application traffic reaches test upstream; original profile and Windows proxy preserved");
 
                     string fixture = RunningApplicationTests.FixturePath(scratch);
-                    var liveApp = new ManagedApplication { Id = "live-fixture", Name = "Live fixture", Executable = fixture, LaunchMode = "chromium" };
-                    ProcessStartInfo liveInfo = ProcessProxyLauncher.BuildStartInfo(fixture, mixed, liveApp);
-                    liveInfo.Arguments += " --hold-proxy-fixture";
-                    liveInfo.CreateNoWindow = true;
-                    liveInfo.RedirectStandardInput = liveInfo.RedirectStandardOutput = true;
-                    using (Process live = Process.Start(liveInfo))
-                    {
-                        try
-                        {
-                            var ready = live.StandardOutput.ReadLineAsync();
-                            Assert(ready.Wait(5000) && ready.Result == "READY", "Live resume fixture not ready");
-                            int livePid = live.Id;
-                            for (int cycle = 0; cycle < 2; cycle++)
-                            {
-                                Assert(session.Start(liveApp), "Existing fixture was not resumed");
-                                var responseTask = Task.Run(delegate
-                                {
-                                    using (TcpClient socket = upstream.AcceptTcpClient())
-                                    using (var stream = socket.GetStream())
-                                    {
-                                        stream.ReadTimeout = 5000;
-                                        var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
-                                        string first = reader.ReadLine();
-                                        string header;
-                                        do { header = reader.ReadLine(); } while (!String.IsNullOrEmpty(header));
-                                        if (first != null && first.StartsWith("CONNECT "))
-                                        {
-                                            byte[] tunnel = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
-                                            stream.Write(tunnel, 0, tunnel.Length);
-                                            do { header = reader.ReadLine(); } while (!String.IsNullOrEmpty(header));
-                                        }
-                                        byte[] response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nproxy-ok");
-                                        stream.Write(response, 0, response.Length);
-                                    }
-                                });
-                                live.StandardInput.WriteLine("probe");
-                                var probe = live.StandardOutput.ReadLineAsync();
-                                Assert(probe.Wait(8000) && probe.Result == "OK", "Live fixture traffic did not recover");
-                                Assert(responseTask.Wait(5000), "Resume upstream reply failed");
-                                session.Stop();
-                                Assert(!live.HasExited && live.Id == livePid, "Resume or stop terminated/replaced the target");
-                                live.StandardInput.WriteLine("probe");
-                                var stopped = live.StandardOutput.ReadLineAsync();
-                                Assert(stopped.Wait(5000) && stopped.Result == "FAIL", "Stopped fixture unexpectedly bypassed proxy");
-                                Assert(before == RegistrySnapshot(), "Resume cycle changed system proxy");
-                                Assert(File.ReadAllText(config) == template && !File.Exists(sessionPath), "Resume cycle changed profile");
-                            }
-                            Assert(PrivacyLog.ManagerEvent("Resumed proxy for an existing compatible application.") ==
-                                "Resumed proxy for an existing compatible application.", "Resume event not allowlisted");
-                        }
-                        finally
-                        {
-                            live.StandardInput.WriteLine("exit");
-                            if (!live.WaitForExit(5000)) { live.Kill(); live.WaitForExit(5000); }
-                        }
-                    }
-                    Console.WriteLine("PASS two live proxy resume/stop cycles: traffic restored, PID unchanged, no system proxy or profile changes");
+                    TestLiveResume("chromium", fixture, mixed, session, upstream, before, config, template, sessionPath);
+                    TestLiveResume(ApplicationConfiguration.InAppMode, fixture, mixed, session, upstream, before, config, template, sessionPath);
                 }
                 finally { upstream.Stop(); }
 
@@ -365,6 +322,74 @@ namespace CodexProxyManager
                 // Only the unique temporary directory created by this test is removed.
                 try { Directory.Delete(scratch, true); } catch { }
             }
+        }
+
+        private static void TestLiveResume(string mode, string fixture, int mixed, ProxySessionService session,
+            TcpListener upstream, string before, string config, string template, string sessionPath)
+        {
+            var app = new ManagedApplication { Id = "live-fixture", Name = "Live fixture", Executable = fixture, LaunchMode = mode };
+            bool native = ApplicationConfiguration.UsesInAppProxy(app);
+            ProcessStartInfo info = native ?
+                new ProcessStartInfo(fixture, "--hold-proxy-fixture " + mixed) { UseShellExecute = false } :
+                ProcessProxyLauncher.BuildStartInfo(fixture, mixed, app);
+            if (native)
+                foreach (string variable in new[] { "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY" })
+                    info.EnvironmentVariables.Remove(variable);
+            else info.Arguments += " --hold-proxy-fixture";
+            info.CreateNoWindow = true;
+            info.RedirectStandardInput = info.RedirectStandardOutput = true;
+            using (Process live = Process.Start(info))
+            {
+                try
+                {
+                    var ready = live.StandardOutput.ReadLineAsync();
+                    Assert(ready.Wait(5000) && ready.Result == "READY", "Live resume fixture not ready");
+                    int pid = live.Id;
+                    for (int cycle = 0; cycle < 2; cycle++)
+                    {
+                        Assert(session.Start(app), "Existing " + mode + " fixture was not resumed");
+                        var responseTask = Task.Run(delegate
+                        {
+                            using (TcpClient socket = upstream.AcceptTcpClient())
+                            using (var stream = socket.GetStream())
+                            {
+                                stream.ReadTimeout = 5000;
+                                var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
+                                string first = reader.ReadLine();
+                                string header;
+                                do { header = reader.ReadLine(); } while (!String.IsNullOrEmpty(header));
+                                if (first != null && first.StartsWith("CONNECT "))
+                                {
+                                    byte[] tunnel = Encoding.ASCII.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
+                                    stream.Write(tunnel, 0, tunnel.Length);
+                                    do { header = reader.ReadLine(); } while (!String.IsNullOrEmpty(header));
+                                }
+                                byte[] response = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nproxy-ok");
+                                stream.Write(response, 0, response.Length);
+                            }
+                        });
+                        live.StandardInput.WriteLine("probe");
+                        var probe = live.StandardOutput.ReadLineAsync();
+                        Assert(probe.Wait(8000) && probe.Result == "OK", "Live " + mode + " fixture traffic did not recover");
+                        Assert(responseTask.Wait(5000), "Resume upstream reply failed");
+                        session.Stop();
+                        Assert(!live.HasExited && live.Id == pid, "Resume or stop terminated/replaced the target");
+                        live.StandardInput.WriteLine("probe");
+                        var stopped = live.StandardOutput.ReadLineAsync();
+                        Assert(stopped.Wait(5000) && stopped.Result == "FAIL", "Stopped fixture unexpectedly bypassed proxy");
+                        Assert(before == RegistrySnapshot(), "Resume cycle changed system proxy");
+                        Assert(File.ReadAllText(config) == template && !File.Exists(sessionPath), "Resume cycle changed profile");
+                    }
+                    Assert(PrivacyLog.ManagerEvent("Resumed proxy for an existing compatible application.") ==
+                        "Resumed proxy for an existing compatible application.", "Resume event not allowlisted");
+                }
+                finally
+                {
+                    live.StandardInput.WriteLine("exit");
+                    if (!live.WaitForExit(5000)) { live.Kill(); live.WaitForExit(5000); }
+                }
+            }
+            Console.WriteLine("PASS two live " + mode + " resume/stop cycles: routed traffic, PID unchanged, no system proxy or profile changes");
         }
     }
 }

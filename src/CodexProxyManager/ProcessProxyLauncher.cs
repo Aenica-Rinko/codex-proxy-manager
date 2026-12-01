@@ -23,7 +23,9 @@ namespace CodexProxyManager
             if (application == null) throw new ArgumentNullException("application");
             string mode = application.LaunchMode;
             if (!File.Exists(executable)) throw new FileNotFoundException("找不到应用程序。", executable);
-            if (mode != "chromium" && mode != "environment") throw new ArgumentException("不支持的启动模式。", "mode");
+            if ((application.Id == "codex" && mode != "chromium") ||
+                (mode != "chromium" && mode != "environment" && !ApplicationConfiguration.UsesInAppProxy(application)))
+                throw new ArgumentException("不支持的启动模式。", "mode");
             if (port < 1024 || port > 65535) throw new ArgumentOutOfRangeException("port");
             string endpoint = "http://127.0.0.1:" + port;
             ProcessStartInfo info = new ProcessStartInfo(executable);

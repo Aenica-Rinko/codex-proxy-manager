@@ -78,6 +78,13 @@ namespace CodexProxyManager
             Check(LaunchReadiness.FromProcess(false, false).Kind == LaunchReadinessKind.Launch, "stopped app action");
             Check(LaunchReadiness.FromProcess(true, true).Kind == LaunchReadinessKind.Resume, "compatible app action");
             Check(LaunchReadiness.FromProcess(true, false).Kind == LaunchReadinessKind.NeedsRestart, "ordinary launch not blocked");
+            var nativeLaunch = LaunchReadiness.ForInAppProxy(false, false);
+            var nativeResume = LaunchReadiness.ForInAppProxy(true, true);
+            var nativeUnknown = LaunchReadiness.ForInAppProxy(true, false);
+            Check(nativeLaunch.Kind == LaunchReadinessKind.Launch && nativeLaunch.Hint.Contains("一次性配置") &&
+                nativeResume.Kind == LaunchReadinessKind.Resume && nativeResume.ActionText == "开启代理接入" &&
+                nativeResume.Hint.Contains("无需重启") && nativeResume.Hint.Contains("请确认") &&
+                nativeUnknown.Kind == LaunchReadinessKind.Unknown, "in-app readiness advertised unverified proxy use");
             Check(LaunchReadiness.Inspect(ApplicationConfiguration.DefaultApplication(), Path.Combine(scratch, "absent.exe"), scratch,
                 Path.Combine(scratch, "absent.yaml"), 27890).Kind == LaunchReadinessKind.MissingFiles, "missing components ignored");
             Check(LaunchReadinessPoller.CanApply(2, 2, false, false, false) &&
@@ -493,6 +500,29 @@ namespace CodexProxyManager
                 {
                     Check(Field<ListBox>(apps, "apps") is UiListBox && apps.CancelButton != null, "app list or Esc contract lost");
                     Render(apps, "ux-applications-list-light");
+                }
+                string settingsPath = Path.Combine(root, "settings.json");
+                var nativeSettings = StartupConfiguration.ReadSettings(settingsPath);
+                nativeSettings.MixedPort = 27899;
+                nativeSettings.ActiveApplicationId = "native-fixture";
+                nativeSettings.Applications.Add(new ManagedApplication {
+                    Id = "native-fixture", Name = "示例原生客户端", Executable = @"C:\Example\NativeClient.exe",
+                    LaunchMode = ApplicationConfiguration.InAppMode });
+                StartupConfiguration.WriteSettings(settingsPath, nativeSettings);
+                using (var nativeApps = new ApplicationManagerForm(root))
+                {
+                    Render(nativeApps, "ux-applications-in-app-light", delegate
+                    {
+                        var guide = Field<UiCardPanel>(nativeApps, "inAppGuide");
+                        var copy = Field<UiButton>(nativeApps, "copyInAppEndpoint");
+                        Check(guide.Visible && copy.Visible && guide.ClientRectangle.Contains(guide.RectangleToClient(copy.RectangleToScreen(copy.ClientRectangle))),
+                            "WinForms native copy button is clipped");
+                        bool saveVisible = false;
+                        foreach (Control control in Descendants(nativeApps))
+                            if (control is UiButton && control.Text == "保存并设为当前")
+                                saveVisible = control.Visible && !Field<TableLayoutPanel>(nativeApps, "rightLayout").Contains(control);
+                        Check(saveVisible, "WinForms save is inside scrolling content or hidden");
+                    });
                 }
                 using (var dialog = (Form)typeof(ProfileManagerForm).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic,
                     null, new[] { typeof(string), typeof(string), typeof(bool) }, null).Invoke(new object[] { scratch, Path.Combine(scratch, "ux-profile"), true }))

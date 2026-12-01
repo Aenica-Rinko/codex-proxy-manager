@@ -110,7 +110,7 @@ namespace CodexProxyManager
                 {
                     StartupConfiguration.WriteSettings(Path.Combine(previewRoot, "settings.json"), new ManagerSettings
                     {
-                        SchemaVersion = 1, ActiveProfileId = "example", Profiles = new List<ProxyProfileDefinition>
+                        SchemaVersion = 1, ActiveProfileId = "example", MixedPort = 17890, Profiles = new List<ProxyProfileDefinition>
                         { new ProxyProfileDefinition { Id = "example", Name = "示例代理档案" } }
                     });
                     using (var form = new ApplicationManagerForm(previewRoot)) form.ShowDialog();
@@ -731,7 +731,8 @@ namespace CodexProxyManager
             var app = new ManagedApplication { Id = targetApplication.Id, Name = targetApplication.Name,
                 Executable = targetApplication.Executable, LaunchMode = targetApplication.LaunchMode,
                 LimitWebRtc = targetApplication.LimitWebRtc, RestrictBrowserDns = targetApplication.RestrictBrowserDns,
-                DisableQuic = targetApplication.DisableQuic };
+                DisableQuic = targetApplication.DisableQuic, IncludeAppDirectoryChildren = targetApplication.IncludeAppDirectoryChildren,
+                ExtraProcessNames = targetApplication.ExtraProcessNames };
             string config = configPath;
             if (readinessPoller.Begin(delegate { return LaunchReadiness.Inspect(app, corePath, coreHome, config, mixedPort, readinessExecutable.Resolve); },
                 delegate(LaunchReadiness result)
@@ -1071,8 +1072,14 @@ namespace CodexProxyManager
             {
                 if (applications)
                 {
-                    using (var form = new ApplicationManagerForm(StartupConfiguration.GetUserDataRoot()))
-                        if (form.ShowDialog(host) != DialogResult.OK) return;
+                    using (var form = new ApplicationManagerForm(StartupConfiguration.GetUserDataRoot(), () => host.ScreenshotPrivacy))
+                    {
+                        DashboardForm dashboard = host as DashboardForm;
+                        EventHandler refreshGuide = delegate { form.RefreshInAppGuide(); };
+                        if (dashboard != null) dashboard.ScreenshotPrivacyChanged += refreshGuide;
+                        try { if (form.ShowDialog(host) != DialogResult.OK) return; }
+                        finally { if (dashboard != null) dashboard.ScreenshotPrivacyChanged -= refreshGuide; }
+                    }
                 }
                 else if (!StartupConfiguration.RunSetup(projectRoot)) return;
                 StartupProfile updated = StartupConfiguration.LoadOrCreate(projectRoot);
@@ -1138,7 +1145,9 @@ namespace CodexProxyManager
             }
             if (readiness.Kind == LaunchReadinessKind.NeedsRestart || readiness.Kind == LaunchReadinessKind.Unknown)
             {
-                MessageBox.Show(host, readiness.Hint + "\r\n\r\n处理后状态会自动重新检查。只有匹配原端口和隐私启动参数的 Chromium/Electron 应用可不重启恢复；环境变量模式需重新启动应用。",
+                MessageBox.Show(host, readiness.Hint + "\r\n\r\n处理后状态会自动重新检查。" +
+                    (ApplicationConfiguration.UsesInAppProxy(targetApplication) ? "核实已运行的应用后，可免重启开启代理入口。" :
+                    "只有匹配原端口和隐私启动参数的 Chromium/Electron 应用可不重启恢复；环境变量模式需重新启动应用。"),
                     "启动前检查", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 state.InvalidateReadinessSchedule();
                 RefreshReadiness();
@@ -1161,7 +1170,10 @@ namespace CodexProxyManager
                 EnsureCoordinator().CompleteStartSuccess();
                 SyncProjectedState();
                 startedSuccessfully = true;
-                Notify(resumed ? "代理已恢复，未重启当前应用。应用可能需要重新连接；启动参数效果仍需验证。" :
+                Notify(ApplicationConfiguration.UsesInAppProxy(targetApplication) ?
+                    (resumed ? "本地代理入口已开启，未重启应用。" : "应用和本地代理入口已启动。") +
+                    "请确认应用内代理指向本地入口。" :
+                    resumed ? "代理已恢复，未重启当前应用。应用可能需要重新连接；启动参数效果仍需验证。" :
                     targetApplication.Name + " 专用代理已启动。", ToolTipIcon.Info);
             }
             catch (Exception ex)
@@ -1200,7 +1212,9 @@ namespace CodexProxyManager
                 try
                 {
                     EndSessionCore();
-                    if (notify) Notify("专用代理已停止，应用未关闭，也不会自动改为直连。匹配原启动参数的 Chromium/Electron 应用可点击“启动 / 恢复”重新开启代理。", ToolTipIcon.Info);
+                    if (notify) Notify("专用代理已停止，应用未关闭，也不会自动改为直连。" +
+                        (ApplicationConfiguration.UsesInAppProxy(targetApplication) ? "使用应用内置代理的客户端无需重启，可重新开启本地入口。" :
+                        "匹配原启动参数的 Chromium/Electron 应用可点击“启动 / 恢复”重新开启代理。"), ToolTipIcon.Info);
                 }
                 catch (Exception ex)
                 {
@@ -1254,6 +1268,8 @@ namespace CodexProxyManager
         {
             try
             {
+                if (ApplicationConfiguration.UsesInAppProxy(targetApplication))
+                    return RunningApplication.CanResume(targetApplication.Executable, mixedPort, targetApplication);
                 return ApplicationConfiguration.IsRunning(targetApplication);
             }
             catch { return false; }

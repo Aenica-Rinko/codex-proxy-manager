@@ -9,6 +9,7 @@ namespace CodexProxyManager
 {
     internal sealed class ApplicationManagerForm : Form
     {
+        private const int FieldsHeight = 571;
         private ManagerSettings settings;
         private readonly string settingsPath;
         private readonly ListBox apps = new UiListBox();
@@ -21,16 +22,30 @@ namespace CodexProxyManager
         private readonly CheckBox webRtcBox = new CheckBox();
         private readonly CheckBox dnsBox = new CheckBox();
         private readonly CheckBox quicBox = new CheckBox();
+        private readonly CheckBox includeDirectoryBox = new CheckBox();
+        private readonly TextBox extraProcessNamesBox = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical,
+            MaxLength = ApplicationConfiguration.ExtraProcessTextLimit };
         private readonly Label privacyStatus;
+        private readonly Label privacyCaution;
+        private readonly Func<bool> screenshotPrivacy;
+        private readonly TextBox inAppEndpoint = new TextBox { ReadOnly = true, AccessibleName = "本地 SOCKS5 / HTTP 入口" };
+        private readonly Label inAppFeedback = new Label { Dock = DockStyle.Fill };
+        private readonly UiButton copyInAppEndpoint;
+        private readonly UiCardPanel inAppGuide;
+        private readonly RowStyle inAppGuideRow;
+        private readonly TableLayoutPanel rightLayout;
         private readonly ThemePalette palette = UiTheme.Current;
         private bool changed;
 
-        internal ApplicationManagerForm(string userRoot)
+        internal ApplicationManagerForm(string userRoot) : this(userRoot, delegate { return false; }) { }
+
+        internal ApplicationManagerForm(string userRoot, Func<bool> screenshotPrivacy)
         {
+            this.screenshotPrivacy = screenshotPrivacy;
             settingsPath = Path.Combine(userRoot, "settings.json");
             settings = StartupConfiguration.ReadSettings(settingsPath);
             Text = "应用管理 · " + AppInfo.DisplayVersion;
-            ClientSize = new Size(920, 690);
+            ClientSize = new Size(920, 810);
             MinimumSize = new Size(840, 650);
             UiTheme.StyleForm(this, palette.IsLight);
             DoubleBuffered = true;
@@ -113,11 +128,18 @@ namespace CodexProxyManager
             // Right Bento card: Form fields + Privacy options + Actions
             var rightCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(20, 16, 20, 14), Margin = new Padding(0) };
             rightCard.ApplyTheme(palette);
-            var rightLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            var rightBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+            rightBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            rightBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+            var rightScroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = palette.Surface };
+            rightScroll.Margin = new Padding(0);
+            rightLayout = new TableLayoutPanel { Dock = DockStyle.Top, Height = FieldsHeight, ColumnCount = 1, RowCount = 5 };
             rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 186));
             rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 134));
+            inAppGuideRow = new RowStyle(SizeType.Absolute, 0);
+            rightLayout.RowStyles.Add(inAppGuideRow);
+            rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 136));
             rightLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            rightLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
 
             var fields = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, Margin = new Padding(0) };
             fields.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88));
@@ -152,7 +174,7 @@ namespace CodexProxyManager
             modeBox.Dock = DockStyle.Top;
             modeBox.Margin = new Padding(0, 4, 0, 0);
             modeBox.ApplyTheme(palette);
-            modeBox.Items.AddRange(new object[] { "Chromium / Electron 应用", "环境变量（应用需自行支持）" });
+            modeBox.Items.AddRange(new object[] { "Chromium / Electron 应用", "环境变量（应用需自行支持）", "应用内置代理（Telegram 等原生客户端）" });
             fields.Controls.Add(modeBox, 1, 2);
             fields.SetColumnSpan(modeBox, 2);
 
@@ -188,6 +210,62 @@ namespace CodexProxyManager
             privacyGroup.Controls.Add(quicBox, 0, 3);
             rightLayout.Controls.Add(privacyGroup, 0, 1);
 
+            inAppGuide = new UiCardPanel { Dock = DockStyle.Fill, Visible = false, Padding = new Padding(12, 8, 12, 6),
+                Margin = new Padding(0, 0, 0, 8), Elevated = true, CornerRadius = 9 };
+            inAppGuide.ApplyTheme(palette);
+            var guideLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 4, Margin = new Padding(0) };
+            guideLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            guideLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130));
+            guideLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
+            guideLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            guideLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            guideLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            var guideTitle = FieldCaption("应用内置代理 · SOCKS5 / HTTP");
+            guideTitle.Font = UiTheme.HeadingFont(10F);
+            guideLayout.Controls.Add(guideTitle, 0, 0);
+            guideLayout.SetColumnSpan(guideTitle, 2);
+            var guideHelp = FieldCaption("在目标应用内一次性配置下方入口。例如 Telegram：设置 → 高级 → 连接类型 → 自定义代理 → SOCKS5。配置后，已运行的应用无需重启即可开启代理。");
+            guideHelp.Font = UiTheme.BodyFont(8.5F, FontStyle.Regular);
+            guideLayout.Controls.Add(guideHelp, 0, 1);
+            guideLayout.SetColumnSpan(guideHelp, 2);
+            StyleInput(inAppEndpoint);
+            guideLayout.Controls.Add(inAppEndpoint, 0, 2);
+            copyInAppEndpoint = MakeButton("复制本地入口", UiButtonRole.Secondary);
+            copyInAppEndpoint.Dock = DockStyle.Fill;
+            copyInAppEndpoint.Margin = new Padding(8, 0, 0, 2);
+            copyInAppEndpoint.Click += delegate
+            {
+                if (screenshotPrivacy() || SelectedLaunchMode() != ApplicationConfiguration.InAppMode || inAppEndpoint.TextLength == 0) return;
+                try { Clipboard.SetText(inAppEndpoint.Text); inAppFeedback.Text = "已复制本地入口。"; }
+                catch (System.Runtime.InteropServices.ExternalException) { inAppFeedback.Text = "剪贴板不可用，请手动复制上方入口。"; }
+            };
+            guideLayout.Controls.Add(copyInAppEndpoint, 1, 2);
+            inAppFeedback.ForeColor = palette.TextSecondary;
+            inAppFeedback.Font = UiTheme.BodyFont(8.5F, FontStyle.Regular);
+            inAppFeedback.AccessibleName = "本地入口状态";
+            guideLayout.Controls.Add(inAppFeedback, 0, 3);
+            guideLayout.SetColumnSpan(inAppFeedback, 2);
+            inAppGuide.Controls.Add(guideLayout);
+            rightLayout.Controls.Add(inAppGuide, 0, 2);
+
+            var scopeGroup = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 2, 0, 4) };
+            scopeGroup.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            scopeGroup.RowStyles.Add(new RowStyle(SizeType.Absolute, 21));
+            scopeGroup.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+            scopeGroup.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            StyleCheck(includeDirectoryBox, "允许同安装目录子进程共享代理");
+            scopeGroup.Controls.Add(includeDirectoryBox, 0, 0);
+            scopeGroup.Controls.Add(FieldCaption("附加子进程名（可选）"), 0, 1);
+            StyleInput(extraProcessNamesBox);
+            extraProcessNamesBox.AccessibleName = "附加子进程名（可选）";
+            extraProcessNamesBox.Dock = DockStyle.Fill;
+            extraProcessNamesBox.Margin = new Padding(0, 0, 0, 3);
+            scopeGroup.Controls.Add(extraProcessNamesBox, 0, 2);
+            var scopeNote = FieldCaption("适用于 Antigravity / VS Code / Cursor。仅限独立安装目录树；最多 16 个名称，用逗号或换行分隔，例如 language_server.exe。");
+            scopeNote.Font = UiTheme.BodyFont(8.5F, FontStyle.Regular);
+            scopeGroup.Controls.Add(scopeNote, 0, 3);
+            rightLayout.Controls.Add(scopeGroup, 0, 3);
+
             var noteCard = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(12, 8, 12, 8), Margin = new Padding(0, 4, 0, 8), Elevated = true, CornerRadius = 9 };
             noteCard.ApplyTheme(palette);
             var noteLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
@@ -199,7 +277,7 @@ namespace CodexProxyManager
                 ForeColor = palette.TextPrimary,
                 Font = UiTheme.BodyFont(8.8F, FontStyle.Regular)
             };
-            var cautionNote = new Label
+            privacyCaution = new Label
             {
                 Dock = DockStyle.Fill,
                 ForeColor = palette.TextMuted,
@@ -207,9 +285,9 @@ namespace CodexProxyManager
                 Text = "WebRTC 限制可能影响语音/视频；DNS 限制可能使内网域名不可用。修改参数后请退出应用再点击“启动 / 恢复”。"
             };
             noteLayout.Controls.Add(privacyStatus, 0, 0);
-            noteLayout.Controls.Add(cautionNote, 0, 1);
+            noteLayout.Controls.Add(privacyCaution, 0, 1);
             noteCard.Controls.Add(noteLayout);
-            rightLayout.Controls.Add(noteCard, 0, 2);
+            rightLayout.Controls.Add(noteCard, 0, 4);
 
             var rightActions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 4, 0, 0) };
             var close = MakeButton("关闭", UiButtonRole.Secondary);
@@ -220,10 +298,12 @@ namespace CodexProxyManager
             save.Click += SaveSelection;
             rightActions.Controls.Add(close);
             rightActions.Controls.Add(save);
-            rightLayout.Controls.Add(rightActions, 0, 3);
+            rightBody.Controls.Add(rightActions, 0, 1);
             CancelButton = close;
 
-            rightCard.Controls.Add(rightLayout);
+            rightScroll.Controls.Add(rightLayout);
+            rightBody.Controls.Add(rightScroll, 0, 0);
+            rightCard.Controls.Add(rightBody);
             body.Controls.Add(rightCard, 1, 0);
 
             status = new Label
@@ -305,10 +385,14 @@ namespace CodexProxyManager
             executableBox.ReadOnly = codex;
             browseButton.Enabled = !codex;
             modeBox.Enabled = !codex;
-            modeBox.SelectedIndex = app != null && app.LaunchMode == "environment" ? 1 : 0;
+            modeBox.SelectedIndex = ApplicationConfiguration.UsesInAppProxy(app) ? 2 : app != null && app.LaunchMode == "environment" ? 1 : 0;
             webRtcBox.Checked = app == null || app.LimitWebRtc != false;
             dnsBox.Checked = app != null && app.RestrictBrowserDns;
             quicBox.Checked = app != null && app.DisableQuic;
+            includeDirectoryBox.Enabled = extraProcessNamesBox.Enabled = !codex;
+            includeDirectoryBox.Checked = !codex && app != null && app.IncludeAppDirectoryChildren;
+            extraProcessNamesBox.Text = !codex && app != null && app.ExtraProcessNames != null ?
+                String.Join(Environment.NewLine, app.ExtraProcessNames) : "";
             UpdatePrivacyStatus();
             profileBox.SelectedIndex = 0;
             for (int i = 1; i < profileBox.Items.Count; i++)
@@ -323,16 +407,19 @@ namespace CodexProxyManager
             try
             {
                 ManagedApplication previous = apps.SelectedItem as ManagedApplication;
+                bool codex = previous != null && previous.Id == "codex";
                 var app = new ManagedApplication
                 {
                     Id = previous == null ? "app-" + Guid.NewGuid().ToString("N") : previous.Id,
                     Name = nameBox.Text.Trim(),
                     Executable = previous != null && previous.Id == "codex" ? null : executableBox.Text.Trim(),
-                    LaunchMode = modeBox.SelectedIndex == 0 ? "chromium" : "environment",
+                    LaunchMode = SelectedLaunchMode(),
                     ProfileId = ((ProfileChoice)profileBox.SelectedItem).Id,
                     LimitWebRtc = webRtcBox.Checked,
                     RestrictBrowserDns = dnsBox.Checked,
-                    DisableQuic = quicBox.Checked
+                    DisableQuic = quicBox.Checked,
+                    IncludeAppDirectoryChildren = !codex && includeDirectoryBox.Checked,
+                    ExtraProcessNames = !codex ? ApplicationConfiguration.ParseExtraProcessNames(extraProcessNamesBox.Text) : null
                 };
                 ApplicationConfiguration.Validate(app);
                 if (previous == null) settings.Applications.Add(app);
@@ -342,6 +429,7 @@ namespace CodexProxyManager
                 changed = true;
                 Close();
             }
+            catch (ApplicationScopeException ex) { status.Text = ex.Message; } // Validation ran before mutating settings.
             catch
             {
                 settings = serializer.Deserialize<ManagerSettings>(before);
@@ -376,16 +464,46 @@ namespace CodexProxyManager
 
         private void UpdatePrivacyStatus()
         {
-            bool supported = modeBox.SelectedIndex == 0;
+            string mode = SelectedLaunchMode();
+            bool supported = mode == "chromium";
             webRtcBox.Enabled = dnsBox.Enabled = quicBox.Enabled = supported;
-            if (privacyStatus == null) return;
+            privacyCaution.Visible = supported;
             privacyStatus.Text = PrivacyProtection.Describe(new ManagedApplication
             {
-                LaunchMode = supported ? "chromium" : "environment",
+                LaunchMode = mode,
                 LimitWebRtc = webRtcBox.Checked,
                 RestrictBrowserDns = dnsBox.Checked,
                 DisableQuic = quicBox.Checked
             });
+            RefreshInAppGuide();
+        }
+
+        private string SelectedLaunchMode()
+        {
+            return modeBox.SelectedIndex == 2 ? ApplicationConfiguration.InAppMode :
+                modeBox.SelectedIndex == 1 ? "environment" : "chromium";
+        }
+
+        internal void RefreshInAppGuide()
+        {
+            bool show = SelectedLaunchMode() == ApplicationConfiguration.InAppMode;
+            bool hidden = screenshotPrivacy();
+            int port = settings.MixedPort;
+            string endpoint = show && !hidden && port >= 1024 && port <= 65535 ? "127.0.0.1:" + port : "";
+            inAppEndpoint.Text = endpoint;
+            inAppEndpoint.Visible = copyInAppEndpoint.Visible = endpoint.Length != 0;
+            copyInAppEndpoint.Enabled = endpoint.Length != 0;
+            inAppFeedback.Text = hidden ? "截图隐私模式下已隐藏本地入口。" :
+                endpoint.Length == 0 && show ? "未读取到有效的本地入口。" : "";
+            int height = show ? 150 : 0;
+            if (inAppGuideRow.Height != height)
+            {
+                rightLayout.SuspendLayout();
+                inAppGuide.Visible = show;
+                inAppGuideRow.Height = height;
+                rightLayout.Height = FieldsHeight + height;
+                rightLayout.ResumeLayout(true);
+            }
         }
     }
 }

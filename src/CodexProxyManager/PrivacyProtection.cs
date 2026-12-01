@@ -34,6 +34,8 @@ namespace CodexProxyManager
         internal static string Describe(ManagedApplication app, bool launched)
         {
             if (app == null) return "没有应用隐私设置；未验证泄漏情况。";
+            if (ApplicationConfiguration.UsesInAppProxy(app))
+                return "应用内置代理模式：请在目标应用内配置本地 SOCKS5 / HTTP 代理，浏览器启动参数不适用。未验证泄漏情况。";
             if (app.LaunchMode != "chromium")
                 return "环境变量模式不支持 WebRTC、浏览器 DNS 或 QUIC 限制；未验证泄漏情况。";
             string requested = WebRtcRequested(app) ? "WebRTC 直连限制" : "";

@@ -1224,7 +1224,7 @@ namespace CodexProxyManager
             startButton.Enabled = !busy && !active && !cleanupPending && readiness.Kind != LaunchReadinessKind.Checking;
             if (readinessValue != null)
                 readinessValue.Text = (cleanupPending ? "代理核心可能仍在运行。请点击“重试停止代理”；管理器不会关闭目标应用。" :
-                    active ? "应用：本次会话已启动或恢复；启动参数的实际效果待验证。停止代理不会关闭应用，也不保证自动直连。" : readiness.Hint) +
+                    active ? "应用：本次会话已启动或恢复；应用实际使用代理的情况待验证。停止代理不会关闭应用，也不保证自动直连。" : readiness.Hint) +
                     "\r\n目标网站连通性：未检测；入口可用不等于网站可用或隐私验证通过。";
             stopButton.Text = cleanupPending ? "重试停止代理" : "停止代理";
             stopButton.Enabled = !busy && (active || cleanupPending);

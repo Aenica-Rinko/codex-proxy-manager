@@ -86,6 +86,8 @@ namespace CodexProxyManager
 
         internal static bool CanResume(string executable, int port, ManagedApplication application)
         {
+            if (ApplicationConfiguration.UsesInAppProxy(application))
+                return HasVerifiedExecutable(executable, application.Executable);
             if (application == null || application.LaunchMode != "chromium") return false;
             try
             {
@@ -116,6 +118,34 @@ namespace CodexProxyManager
                 }
             }
             catch { return false; } // No raw private paths or command lines escape this probe.
+        }
+
+        private static bool HasVerifiedExecutable(string executable, string configuredPath)
+        {
+            // This proves only that the selected executable is running, not that it uses the proxy.
+            // A tray process still qualifies; same-name processes and inaccessible candidates do not.
+            try
+            {
+                string fullPath = Path.GetFullPath(executable);
+                if (!String.Equals(fullPath, Path.GetFullPath(configuredPath), StringComparison.OrdinalIgnoreCase)) return false;
+                int session;
+                using (Process self = Process.GetCurrentProcess()) session = self.SessionId;
+                Process[] candidates = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(fullPath));
+                try
+                {
+                    foreach (Process candidate in candidates)
+                        try
+                        {
+                            if (!candidate.HasExited && candidate.SessionId == session &&
+                                String.Equals(candidate.MainModule.FileName, fullPath, StringComparison.OrdinalIgnoreCase) && !candidate.HasExited)
+                                return true;
+                        }
+                        catch { } // Unreadable process evidence never grants resume.
+                    return false;
+                }
+                finally { foreach (Process candidate in candidates) candidate.Dispose(); }
+            }
+            catch { return false; }
         }
 
         internal static bool HasConfigArgument(string commandLine, string config, string sessionConfig)

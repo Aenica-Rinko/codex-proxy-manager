@@ -27,6 +27,16 @@ namespace CodexProxyManager
             return new LaunchReadiness(LaunchReadinessKind.NeedsRestart, "查看启动说明",
                 "应用：运行中，但无法确认匹配参数。请保存工作并退出应用，再从管理器启动；不会自动关闭应用。");
         }
+
+        internal static LaunchReadiness ForInAppProxy(bool running, bool confirmed)
+        {
+            if (!running) return new LaunchReadiness(LaunchReadinessKind.Launch, "启动应用和代理入口",
+                "应用未运行。启动后，请在应用内一次性配置本地 SOCKS5 / HTTP 代理。");
+            if (confirmed) return new LaunchReadiness(LaunchReadinessKind.Resume, "开启代理接入",
+                "应用已在运行，无需重启；请确认应用内置 SOCKS5 / HTTP 代理指向本地入口。");
+            return new LaunchReadiness(LaunchReadinessKind.Unknown, "查看检查说明",
+                "检测到候选进程，但无法核实它是否为所选应用；未启动代理，也不会关闭应用。");
+        }
         internal static LaunchReadiness Inspect(ManagedApplication app, string core, string home, string config, int port,
             Func<ManagedApplication, string> resolve = null)
         {
@@ -38,7 +48,8 @@ namespace CodexProxyManager
             {
                 string executable = resolve == null ? ApplicationConfiguration.ResolveExecutable(app) : resolve(app);
                 bool running = ApplicationConfiguration.IsRunning(app);
-                var result = FromProcess(running, running && RunningApplication.CanResume(executable, port, app));
+                bool confirmed = running && RunningApplication.CanResume(executable, port, app);
+                var result = ApplicationConfiguration.UsesInAppProxy(app) ? ForInAppProxy(running, confirmed) : FromProcess(running, confirmed);
                 if (result.Kind == LaunchReadinessKind.NeedsRestart)
                 {
                     var scan = ApplicationProcesses.Scan(executable);

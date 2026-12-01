@@ -51,14 +51,18 @@ namespace CodexProxyManager
                     string executable = ApplicationConfiguration.ResolveExecutable(application);
                     bool resumed = IsCodexRunning();
                     if (resumed && !RunningApplication.CanResume(executable, mixedPort, application))
+                    {
+                        if (ApplicationConfiguration.UsesInAppProxy(application))
+                            throw new InvalidOperationException("无法核实正在运行的进程是所选应用。未启动代理、未关闭或重启任何应用。请检查程序路径后重试。");
                         throw new InvalidOperationException("当前应用正在运行，但未能确认它使用本管理器的代理入口和当前隐私启动参数。\n\n" +
                             "只有已带匹配参数启动的 Chromium/Electron 应用才能不重启恢复代理；普通启动、端口或隐私参数已变更、环境变量模式以及无法读取参数的应用仍需重启。\n\n" +
                             "本次未关闭应用、未启用系统代理。保存工作后首次从管理器启动；兼容的 Chromium/Electron 应用之后可停止并恢复代理，无需退出应用。");
+                    }
                     PrepareCore(application);
                     StartOrResumeTarget(executable, resumed);
                     var wait = Stopwatch.StartNew();
-                    while (wait.ElapsedMilliseconds < 12000 && !IsCodexRunning()) Thread.Sleep(250);
-                    if (!IsCodexRunning()) throw new InvalidOperationException("未检测到应用进程，可能程序已退出或不支持所选启动方式。");
+                    while (wait.ElapsedMilliseconds < 12000 && !TargetConfirmedAfterStart(executable)) Thread.Sleep(250);
+                    if (!TargetConfirmedAfterStart(executable)) throw new InvalidOperationException("未检测到应用进程，可能程序已退出或不支持所选启动方式。");
                     return resumed;
                 }
                 catch { Stop(); throw; }
@@ -101,7 +105,9 @@ namespace CodexProxyManager
             {
                 // Recheck after core startup: the target may have exited or restarted.
                 if (!RunningApplication.CanResume(executable, mixedPort, targetApplication))
-                    throw new InvalidOperationException("应用在准备代理期间已退出或启动参数发生变化。请重试；未自动关闭或重新启动应用。");
+                    throw new InvalidOperationException(ApplicationConfiguration.UsesInAppProxy(targetApplication) ?
+                        "准备代理期间已无法核实目标应用仍在运行。请重试；未自动关闭或重新启动应用。" :
+                        "应用在准备代理期间已退出或启动参数发生变化。请重试；未自动关闭或重新启动应用。");
                 Program.AppendLog(managerLog, "Resumed proxy for an existing compatible application.");
                 return;
             }
@@ -310,6 +316,11 @@ namespace CodexProxyManager
 
         private bool IsCodexRunning()
         { try { return ApplicationConfiguration.IsRunning(targetApplication); } catch { return false; } }
+        private bool TargetConfirmedAfterStart(string executable)
+        {
+            return ApplicationConfiguration.UsesInAppProxy(targetApplication) ?
+                RunningApplication.CanResume(executable, mixedPort, targetApplication) : IsCodexRunning();
+        }
         private static string Quote(string value)
         { return "\"" + value.Replace("\"", "\\\"") + "\""; }
         public void Dispose() { Stop(); }

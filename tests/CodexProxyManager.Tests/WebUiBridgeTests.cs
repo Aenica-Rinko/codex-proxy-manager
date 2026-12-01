@@ -69,6 +69,7 @@ namespace CodexProxyManager
             }
             Check(!PrivacyLog.SafePath(prefs + ":unsafe"), "ADS accepted");
             TestRpc().GetAwaiter().GetResult();
+            TestProcessScopeRpc(scratch).GetAwaiter().GetResult();
             TestProfileService(scratch);
 
             var cache = new ReviewedProcessCache();
@@ -85,6 +86,57 @@ namespace CodexProxyManager
             Check(Object.ReferenceEquals(item, cache.Consume(token, 123, executable)), "Exact reviewed identity was not returned");
             RejectProcess(cache, token, 123, executable);
             Console.WriteLine("PASS Web UI: embedded assets, strict CSP/origin, isolated preferences, RPC phase/privacy, node redaction and exact one-use process identity");
+        }
+
+        private static async Task TestProcessScopeRpc(string scratch)
+        {
+            string root = Path.Combine(scratch, "scope-rpc");
+            string appDir = Path.Combine(root, "Independent App");
+            Directory.CreateDirectory(appDir);
+            string exe = Path.Combine(appDir, "Fixture.exe");
+            using (File.Open(exe, FileMode.CreateNew)) { }
+            var store = new ProfileService(scratch, root);
+            var original = store.Read(true);
+            original.Applications = new List<ManagedApplication> { new ManagedApplication {
+                Id = "fixture", Name = "Fixture", Executable = exe, LaunchMode = "chromium" } };
+            original.ActiveApplicationId = "fixture";
+            store.Save(original);
+            string latest = null;
+            var codec = new JavaScriptSerializer();
+            bool privacy = false;
+            SessionPhase phase = SessionPhase.Idle;
+            var bridge = new WebUiBridge(() => privacy, () => false, () => phase, s => latest = s);
+            WebUiActions.RegisterAppConfiguration(bridge, () => store.Read(), () => "", update => store.Change(update, null),
+                () => null, delegate { });
+            var args = new Dictionary<string, object> {
+                { "id", "fixture" }, { "name", "Fixture" }, { "usePickedExe", false }, { "launchMode", "in-app" },
+                { "profile", "" }, { "rtc", true }, { "dns", false }, { "quic", false },
+                { "includeAppDirectoryChildren", true }, { "extraProcessNames", "language_server.exe, LANGUAGE_SERVER.EXE\r\nplugin.exe" }
+            };
+            Func<string, object, Task> rpc = (method, data) => bridge.Receive(Origin, codec.Serialize(new { id = 1, method = method, @params = data }));
+            await rpc("apps.save", args);
+            Check(latest.Contains("\"ok\":true"), "Real apps.save rejected scoped settings");
+            var saved = store.Read().Applications.Find(app => app.Id == "fixture");
+            Check(saved.LaunchMode == "in-app" && saved.IncludeAppDirectoryChildren &&
+                saved.ExtraProcessNames.SequenceEqual(new[] { "language_server.exe", "plugin.exe" }),
+                "Real apps.save did not persist native mode and normalized scope");
+            await rpc("configuration.get", new { });
+            Check(latest.Contains("\"mode\":\"in-app\"") && latest.Contains("\"includeAppDirectoryChildren\":true") &&
+                latest.Contains("\"extraProcessNames\":[\"language_server.exe\",\"plugin.exe\"]"),
+                "Real configuration.get did not project native mode and scope controls");
+            args["extraProcessNames"] = "MIHOMO.exe";
+            await rpc("apps.save", args);
+            Check(latest.Contains("\"ok\":false") && latest.Contains("附加子进程最多") &&
+                store.Read().Applications.Find(app => app.Id == "fixture").ExtraProcessNames.Count == 2, "Protected name changed existing settings");
+            phase = SessionPhase.CleanupPending;
+            await rpc("apps.save", args);
+            Check(latest.Contains("\"ok\":false") && latest.Contains("清理未完成"), "CleanupPending guard lost from actual apps.save");
+            privacy = true;
+            await rpc("configuration.get", new { });
+            Check(latest.Contains("\"ok\":false") && !latest.Contains("language_server.exe"), "Screenshot guard lost from actual configuration.get");
+            await rpc("apps.save", args);
+            Check(latest.Contains("\"ok\":false") && latest.Contains("截图"), "Screenshot guard lost from actual apps.save");
+            Console.WriteLine("PASS process scope and in-app RPC: actual save/read projection, rollback, ScreenshotPrivacy and CleanupPending guards");
         }
 
         private static void TestProfileService(string scratch)
@@ -248,7 +300,23 @@ namespace CodexProxyManager
                             await Task.Delay(310);
                             Check(await core.ExecuteScriptAsync("document.querySelector('#view').children.length > 1 && document.activeElement.tagName === 'H1' && getComputedStyle(document.activeElement).outlineStyle === 'none'") == "true",
                                 "View navigation or keyboard focus failed: " + i);
-                            if (i == 2) Check(await core.ExecuteScriptAsync("document.querySelector('#view .list').textContent.includes('示例应用')") == "true", "Fixture applications not shown");
+                            if (i == 2)
+                            {
+                                Check(await core.ExecuteScriptAsync("document.querySelector('#view .list').textContent.includes('示例应用') && document.querySelector('#app-process-scope-help').textContent.includes('language_server.exe') && document.querySelector('textarea[aria-describedby=app-process-scope-help]').disabled && !document.querySelector('input[aria-describedby=app-process-scope-help]').checked && document.querySelector('#in-app-proxy-guide').hidden") == "true",
+                                    "Chromium scope controls or native guide visibility incorrect in preview");
+                                await core.ExecuteScriptAsync("Array.from(document.querySelectorAll('#view .list button')).find(b => b.textContent.includes('示例原生客户端')).click()");
+                                Check(await core.ExecuteScriptAsync("(() => { const g = document.querySelector('#in-app-proxy-guide'); const s = document.querySelector('[aria-label=启动方式]'); return s.value === 'in-app' && s.getAttribute('aria-describedby') === 'in-app-proxy-help' && !g.hidden && g.querySelector('input').value === '127.0.0.1:17890' && g.querySelector('input').readOnly && !g.querySelector('button').disabled && Array.from(document.querySelectorAll('.editor input[role=switch]')).slice(0, 3).every(b => b.disabled); })()") == "true",
+                                    "in-app editor guide, address or browser privacy controls incorrect");
+                                // Replace the API in this isolated page; do not read or write the real OS clipboard.
+                                await core.ExecuteScriptAsync("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async v => { window.fixtureCopied = v; } } }); document.querySelector('#in-app-proxy-guide button').click()");
+                                Check(await core.ExecuteScriptAsync("window.fixtureCopied === '127.0.0.1:17890' && document.querySelector('#in-app-proxy-guide [role=status]').textContent.includes('已复制')") == "true",
+                                    "in-app copy did not use the displayed loopback address");
+                                await core.ExecuteScriptAsync("navigator.clipboard.writeText = async () => { throw new Error('fixture'); }; document.querySelector('#in-app-proxy-guide button').click()");
+                                Check(await core.ExecuteScriptAsync("document.querySelector('#in-app-proxy-guide [role=status]').textContent.includes('手动复制')") == "true",
+                                    "in-app clipboard failure did not offer manual copy");
+                                await core.ExecuteScriptAsync("delete navigator.clipboard");
+                                checks += 4;
+                            }
                             if (i == 1)
                             {
                                 await core.ExecuteScriptAsync("document.querySelector('[aria-label=搜索节点]').value='not-present'; document.querySelector('[aria-label=搜索节点]').dispatchEvent(new Event('input'))");
@@ -296,6 +364,11 @@ namespace CodexProxyManager
                             "Horizontal overflow at compact host width: " + viewport);
                         checks++;
                         await Capture(core, scratch, "compact-privacy");
+                        await core.ExecuteScriptAsync("document.querySelectorAll('#navigation button')[2].click()");
+                        await Task.Delay(325);
+                        Check(await core.ExecuteScriptAsync("!document.querySelector('#in-app-proxy-guide') && !Array.from(document.querySelectorAll('#view input')).some(i => i.value.includes('127.0.0.1')) && !document.querySelector('#view').textContent.includes('示例原生客户端') && document.querySelector('#view').textContent.includes('不读取应用')") == "true",
+                            "Screenshot privacy leaked native editor address or application");
+                        checks++;
                         result = 0;
                     }
                     catch (Exception ex) { Console.WriteLine("FAIL WebView2 smoke: " + ex.Message); }

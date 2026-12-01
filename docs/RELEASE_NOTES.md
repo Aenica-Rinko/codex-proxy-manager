@@ -1,3 +1,10 @@
+# v2.0.1 · 应用内置代理、多子进程路由与 CI 稳定性（待验收本地候选）
+
+- 新增第三种应用模式“应用内置代理”（`in-app`）。Telegram Desktop、qBittorrent 等客户端需在应用内手动指向回环 SOCKS5 / HTTP 入口；核实目标正在运行时可只开启入口，不重启应用。两套界面均禁用不适用的 Chromium 隐私参数并提供可复制入口；截图隐私模式隐藏入口。
+- WebView2 与 WinForms 均可为自定义应用指定同安装目录子进程范围和最多 16 个附加 EXE 名称；旧配置不自动开启。新增匹配限于安全安装目录，保留中国大陆直连规则和最终直连兜底，不修改 Windows 系统代理。
+- 控制接口的 UI 回归用显式请求／响应信号验证等待、恢复及关窗，移除易受 Runner 抖动影响的时间窗口。
+- 本版未发布，仍待 Antigravity 复核。
+
 # v2.0.0 · WebView2 现代桌面端架构与视觉体验重构
 
 2026-12-01：维护者授权正式发布。下载 `CodexProxyManager-v2.0.0-manager-only.zip` 与同名 `.zip.sha256`，完整解压并保留 EXE 同级的 `YamlDotNet.dll` 及三个 WebView2 SDK 文件；包内含 EXE、对应源码、文档、恢复工具及 GPL/MIT/WebView2 许可，不含 Mihomo、规则库、节点、订阅或账号。需要 Windows x64、.NET Framework 4.7.2+，以及自行准备的可信核心和代理来源（缺少系统 Edge WebView2 Runtime 时自动回退到旧版 WinForms 界面）。旧版本保留供回退。

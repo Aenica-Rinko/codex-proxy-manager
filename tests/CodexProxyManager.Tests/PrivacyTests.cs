@@ -52,6 +52,18 @@ namespace CodexProxyManager
             app.LaunchMode = "environment"; app.LimitWebRtc = true; app.RestrictBrowserDns = true; app.DisableQuic = true;
             Check(ProcessProxyLauncher.BuildStartInfo(executable, 27899, app).Arguments == "", "unsupported mode received browser flags");
             Check(PrivacyProtection.Describe(app).Contains("不支持"), "unsupported mode falsely protected");
+            app.LaunchMode = ApplicationConfiguration.InAppMode;
+            ApplicationConfiguration.Validate(app);
+            var native = ProcessProxyLauncher.BuildStartInfo(executable, 27899, app);
+            Check(native.Arguments == "" && native.EnvironmentVariables["HTTP_PROXY"] == "http://127.0.0.1:27899" &&
+                PrivacyProtection.Arguments(app) == "" && !PrivacyProtection.WebRtcRequested(app), "in-app flags or child environment incorrect");
+            Check(PrivacyProtection.Describe(app, true).Contains("SOCKS5 / HTTP") &&
+                PrivacyProtection.Describe(app, true).Contains("浏览器启动参数不适用"), "in-app description overclaimed browser protections");
+            var codex = ApplicationConfiguration.DefaultApplication();
+            codex.LaunchMode = ApplicationConfiguration.InAppMode;
+            ApplicationConfiguration.Validate(codex);
+            Check(codex.LaunchMode == "chromium", "built-in Codex accepted in-app mode");
+            app.LaunchMode = "environment";
 
             string user = Path.Combine(scratch, "privacy-settings");
             Directory.CreateDirectory(user);
@@ -77,19 +89,37 @@ namespace CodexProxyManager
             Check(settings.Applications[0].LimitWebRtc == false && settings.Applications[0].RestrictBrowserDns &&
                 settings.Applications[0].DisableQuic && settings.Profiles[0].ConfigFile == "profiles/test.yaml", "privacy preferences or profile binding lost");
             settings.Applications.Add(app); settings.ActiveApplicationId = app.Id;
+            settings.MixedPort = 27899;
             StartupConfiguration.WriteSettings(path, settings);
-            using (var form = new ApplicationManagerForm(user))
+            bool privateScreenshot = false;
+            using (var form = new ApplicationManagerForm(user, () => privateScreenshot))
             {
                 Check(!Field<CheckBox>(form, "webRtcBox").Enabled && !Field<CheckBox>(form, "dnsBox").Enabled &&
                     !Field<CheckBox>(form, "quicBox").Enabled, "environment mode UI not disabled");
                 Field<ComboBox>(form, "modeBox").SelectedIndex = 0;
                 Check(Field<CheckBox>(form, "dnsBox").Enabled && Field<CheckBox>(form, "dnsBox").Checked, "mode switch lost preferences");
+                Field<ComboBox>(form, "modeBox").SelectedIndex = 2;
+                var endpoint = Field<TextBox>(form, "inAppEndpoint");
+                var copy = Field<UiButton>(form, "copyInAppEndpoint");
+                Check(!Field<CheckBox>(form, "webRtcBox").Enabled && !Field<CheckBox>(form, "dnsBox").Enabled &&
+                    !Field<CheckBox>(form, "quicBox").Enabled && endpoint.ReadOnly && copy.Enabled &&
+                    endpoint.Text == "127.0.0.1:27899", "in-app editor shows wrong endpoint or browser checkboxes");
+                privateScreenshot = true;
+                form.RefreshInAppGuide();
+                Check(endpoint.Text == "" && !copy.Enabled, "in-app editor retained private endpoint");
+                privateScreenshot = false;
+                form.RefreshInAppGuide();
+                Check(endpoint.Text == "127.0.0.1:27899" && copy.Enabled, "in-app editor did not restore the endpoint");
+                form.GetType().GetMethod("SaveSelection", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(form, new object[] { null, EventArgs.Empty });
             }
+            var savedApp = StartupConfiguration.ReadSettings(path).Applications.Find(item => item.Id == app.Id);
+            Check(savedApp.LaunchMode == ApplicationConfiguration.InAppMode && savedApp.RestrictBrowserDns && savedApp.DisableQuic,
+                "in-app mode lost on save or discarded Chromium preferences");
             var diagnostic = Diagnostics.Collect(new DiagnosticInput { CoreHome = user, MixedPort = 27899,
                 PrivacySummary = PrivacyProtection.Describe(settings.Applications[0]) }, false, System.Threading.CancellationToken.None);
             Check(diagnostic.Rows.Exists(r => r.Code == "PRIVACY" && r.Status == "信息" && r.Message.Contains("待验证")), "diagnostics claimed verified protection");
             Check(!diagnostic.ToText().Contains(executable) && !diagnostic.ToText().Contains(user), "privacy report leaked paths");
-            Console.WriteLine("PASS privacy: actual child flags/quoting, opt-out, unsupported mode, legacy settings, UI persistence and honest diagnostics");
+            Console.WriteLine("PASS privacy: child flags/quoting, in-app flag exclusion, Codex lock, legacy settings, WinForms mode/endpoint privacy and honest diagnostics");
         }
     }
 }

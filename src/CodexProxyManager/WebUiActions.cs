@@ -47,40 +47,12 @@ namespace CodexProxyManager
         internal void Register()
         {
             WebUiBridge bridge = host.Bridge;
-            bridge.Add("configuration.get", delegate { return Configuration(profiles.Read(), startup().ProfileId); }, true);
+            RegisterAppConfiguration(bridge, () => profiles.Read(), () => startup().ProfileId, change,
+                () => selectedExecutable, delegate { selectedExecutable = null; ClearProcesses(); });
             bridge.Add("apps.pickExe", delegate
             {
                 selectedExecutable = Pick("应用程序 (*.exe)|*.exe", "选择应用程序");
                 return selectedExecutable;
-            }, true, idle: true, work: true);
-            bridge.Add("apps.save", delegate(RpcArgs args)
-            {
-                string id = args.Text("id", 128, true);
-                change(value =>
-                {
-                    ManagedApplication app = value.Applications.Find(item => item.Id == id);
-                    if (app == null)
-                    {
-                        if (id.Length != 0) throw new InvalidDataException();
-                        app = new ManagedApplication { Id = "app-" + Guid.NewGuid().ToString("N") };
-                        value.Applications.Add(app);
-                    }
-                    if (app.Id != "codex")
-                    {
-                        app.Name = args.Text("name", 120).Trim();
-                        if (args.Flag("usePickedExe") && selectedExecutable == null) throw new InvalidOperationException();
-                        if (args.Flag("usePickedExe")) app.Executable = selectedExecutable;
-                        app.LaunchMode = args.Text("launchMode", 12);
-                    }
-                    string profile = args.Text("profile", 128, true);
-                    if (profile.Length != 0 && !value.Profiles.Exists(p => p.Id == profile)) throw new InvalidDataException();
-                    app.ProfileId = profile;
-                    app.LimitWebRtc = args.Flag("rtc"); app.RestrictBrowserDns = args.Flag("dns"); app.DisableQuic = args.Flag("quic");
-                    if (app.Id != "codex" && !PrivacyLog.SafePath(app.Executable)) throw new IOException();
-                    ApplicationConfiguration.Validate(app);
-                });
-                selectedExecutable = null; ClearProcesses();
-                return null;
             }, true, idle: true, work: true);
             bridge.Add("apps.activate", delegate(RpcArgs args)
             {
@@ -262,6 +234,48 @@ namespace CodexProxyManager
             if (app == null) throw new InvalidDataException();
             return app;
         }
+        internal static void RegisterAppConfiguration(WebUiBridge bridge, Func<ManagerSettings> read, Func<string> activeProfile,
+            Action<Action<ManagerSettings>> change, Func<string> pickedExecutable, Action afterSave)
+        {
+            bridge.Add("configuration.get", delegate { return Configuration(read(), activeProfile()); }, true);
+            bridge.Add("apps.save", delegate(RpcArgs args)
+            {
+                string id = args.Text("id", 128, true);
+                change(value =>
+                {
+                    ManagedApplication app = value.Applications.Find(item => item.Id == id);
+                    if (app == null)
+                    {
+                        if (id.Length != 0) throw new InvalidDataException();
+                        app = new ManagedApplication { Id = "app-" + Guid.NewGuid().ToString("N") };
+                        value.Applications.Add(app);
+                    }
+                    if (app.Id != "codex")
+                    {
+                        app.Name = args.Text("name", 120).Trim();
+                        if (args.Flag("usePickedExe"))
+                        {
+                            string selected = pickedExecutable();
+                            if (selected == null) throw new InvalidOperationException();
+                            app.Executable = selected;
+                        }
+                        app.LaunchMode = args.Text("launchMode", 12);
+                        app.IncludeAppDirectoryChildren = args.Flag("includeAppDirectoryChildren", true);
+                        app.ExtraProcessNames = ApplicationConfiguration.ParseExtraProcessNames(
+                            args.Text("extraProcessNames", ApplicationConfiguration.ExtraProcessTextLimit, true));
+                    }
+                    string profile = args.Text("profile", 128, true);
+                    if (profile.Length != 0 && !value.Profiles.Exists(p => p.Id == profile)) throw new InvalidDataException();
+                    app.ProfileId = profile;
+                    app.LimitWebRtc = args.Flag("rtc"); app.RestrictBrowserDns = args.Flag("dns"); app.DisableQuic = args.Flag("quic");
+                    if (app.Id != "codex" && !PrivacyLog.SafePath(app.Executable)) throw new IOException();
+                    ApplicationConfiguration.Validate(app);
+                });
+                afterSave();
+                return null;
+            }, true, idle: true, work: true);
+        }
+
         internal static void SetActiveApplication(ManagerSettings value, string id)
         {
             if (!value.Applications.Exists(item => item.Id == id)) throw new InvalidDataException();
@@ -272,7 +286,8 @@ namespace CodexProxyManager
             return new { appId = value.ActiveApplicationId, profileId = activeProfile,
                 fastest = value.AutoSelectFastest, failover = value.AutoFailover,
                 apps = value.Applications.Select(app => new { id = app.Id, name = app.Name, executable = app.Executable ?? "",
-                    mode = app.LaunchMode, rtc = app.LimitWebRtc != false, dns = app.RestrictBrowserDns, quic = app.DisableQuic, profile = app.ProfileId ?? "" }).ToArray(),
+                    mode = app.LaunchMode, rtc = app.LimitWebRtc != false, dns = app.RestrictBrowserDns, quic = app.DisableQuic, profile = app.ProfileId ?? "",
+                    includeAppDirectoryChildren = app.IncludeAppDirectoryChildren, extraProcessNames = app.ExtraProcessNames ?? new List<string>() }).ToArray(),
                 profiles = value.Profiles.Select(p => new { id = p.Id, name = p.Name, kind = p.Kind }).ToArray() };
         }
         private static object Groups(IEnumerable<StrategyGroupInfo> groups)
@@ -291,7 +306,8 @@ namespace CodexProxyManager
             var value = new ManagerSettings {
                 Applications = new List<ManagedApplication> {
                     new ManagedApplication { Id = "sample", Name = "示例应用", LaunchMode = "chromium" },
-                    new ManagedApplication { Id = "env", Name = "示例命令行工具", LaunchMode = "environment" } },
+                    new ManagedApplication { Id = "env", Name = "示例命令行工具", LaunchMode = "environment" },
+                    new ManagedApplication { Id = "native", Name = "示例原生客户端", LaunchMode = ApplicationConfiguration.InAppMode } },
                 Profiles = new List<ProxyProfileDefinition> {
                     new ProxyProfileDefinition { Id = "basic", Name = "示例档案", Kind = "local-file" },
                     new ProxyProfileDefinition { Id = "local", Name = "回环档案", Kind = "local-upstream" } } };

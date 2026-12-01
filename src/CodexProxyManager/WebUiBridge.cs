@@ -59,6 +59,11 @@ namespace CodexProxyManager
                 if (route.Private && privacy()) { Reply(id, false, null, "截图隐私模式下不可执行。"); return; }
                 if (route.Active && phase() != SessionPhase.Active) { Reply(id, false, null, "代理状态已变化。"); return; }
             }
+            catch (ApplicationScopeException ex)
+            {
+                if (id != 0) Reply(id, false, null, ex.Message); // This type carries only fixed, non-private messages.
+                return;
+            }
             catch
             {
                 if (id != 0) Reply(id, false, null, "操作未完成。请检查输入、应用状态或连接诊断。");
@@ -120,10 +125,11 @@ namespace CodexProxyManager
                 throw new ArgumentException();
             return (int)value;
         }
-        internal bool Flag(string key)
+        internal bool Flag(string key, bool optional = false)
         {
             object value;
-            if (!args.TryGetValue(key, out value) || !(value is bool)) throw new ArgumentException();
+            if (!args.TryGetValue(key, out value) && optional) return false;
+            if (!(value is bool)) throw new ArgumentException();
             return (bool)value;
         }
     }

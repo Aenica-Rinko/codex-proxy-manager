@@ -27,12 +27,18 @@ namespace CodexProxyManager
         {
             private readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
             private readonly Task worker;
+            private readonly ManualResetEventSlim requestReceived, releaseResponse;
             private volatile bool stopping;
             internal readonly string Url;
             internal int Hits;
             internal bool AuthSeen;
-            internal Server(string status, string customBody, string location, int delay)
+            internal Server(string status, string customBody, string location, int delay, bool gated = false)
             {
+                if (gated)
+                {
+                    requestReceived = new ManualResetEventSlim(false);
+                    releaseResponse = new ManualResetEventSlim(false);
+                }
                 listener.Start();
                 Url = "http://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port;
                 worker = Task.Run(delegate
@@ -53,6 +59,12 @@ namespace CodexProxyManager
                                     while (!String.IsNullOrEmpty(header = reader.ReadLine()))
                                         if (header == "Authorization: Bearer fixture-secret") AuthSeen = true;
                                     Interlocked.Increment(ref Hits);
+                                    if (gated)
+                                    {
+                                        requestReceived.Set();
+                                        if (!releaseResponse.Wait(10000)) throw new TimeoutException("Timed out waiting for fixture release");
+                                        if (stopping) return;
+                                    }
                                     if (delay > 0) Thread.Sleep(delay);
                                     string body = customBody ?? (request.Contains("/version") ? "{\"version\":\"fixture\"}" :
                                         "{\"proxies\":{\"one\":{\"type\":\"Selector\"},\"two\":{\"type\":\"Direct\"}}}");
@@ -70,7 +82,20 @@ namespace CodexProxyManager
                     }
                 });
             }
-            public void Dispose() { stopping = true; listener.Stop(); Check(worker.Wait(4000), "fixture did not stop"); }
+            internal bool RequestReceived { get { return requestReceived.IsSet; } }
+            internal void Release() { releaseResponse.Set(); }
+            internal void HoldNext() { requestReceived.Reset(); releaseResponse.Reset(); }
+            public void Dispose()
+            {
+                stopping = true;
+                if (releaseResponse != null) releaseResponse.Set();
+                listener.Stop();
+                try { Check(worker.Wait(4000), "fixture did not stop"); }
+                finally
+                {
+                    if (worker.IsCompleted && requestReceived != null) { requestReceived.Dispose(); releaseResponse.Dispose(); }
+                }
+            }
         }
         private static string Failure(string url, int timeout)
         {
@@ -80,6 +105,16 @@ namespace CodexProxyManager
         private static T Field<T>(object obj, string name)
         {
             return (T)obj.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(obj);
+        }
+        private static void PumpUntil(Func<bool> complete, string message)
+        {
+            var limit = Stopwatch.StartNew();
+            while (!complete() && limit.ElapsedMilliseconds < 8000)
+            {
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+            Check(complete(), message);
         }
         internal static void Run(string scratch)
         {
@@ -112,7 +147,7 @@ namespace CodexProxyManager
                 var watch = Stopwatch.StartNew();
                 Check(Failure(server.Url, 150).Contains("超时") && watch.ElapsedMilliseconds < 2000, "timeout");
             }
-            using (var server = new Server("200 OK", null, null, 400))
+            using (var server = new Server("200 OK", null, null, 0, true))
             {
                 string user = Path.Combine(scratch, "probe-ui");
                 var constructor = typeof(ProfileManagerForm).GetConstructor(BindingFlags.NonPublic | BindingFlags.Instance,
@@ -128,26 +163,28 @@ namespace CodexProxyManager
                     timer.Tick += delegate { ticks++; };
                     timer.Start();
                     var method = typeof(ProfileManagerForm).GetMethod("TestExternalController", BindingFlags.NonPublic | BindingFlags.Instance);
-                    var watch = Stopwatch.StartNew();
                     method.Invoke(form, new object[] { trigger, EventArgs.Empty });
-                    Check(watch.ElapsedMilliseconds < 300 && !trigger.Enabled && trigger.Text == "测试中…",
+                    Check(!trigger.Enabled && trigger.Text == "测试中…",
                         "test blocks UI / pending button feedback missing");
-                    while (Field<bool>(form, "controllerTestRunning") && watch.ElapsedMilliseconds < 6000)
+                    try
                     {
-                        Application.DoEvents();
-                        Thread.Sleep(5);
+                        PumpUntil(() => server.RequestReceived && ticks > 0, "UI did not pump with the response held");
+                        Check(Field<bool>(form, "controllerTestRunning") && !trigger.Enabled && trigger.Text == "测试中…",
+                            "pending feedback changed before the fixture response");
                     }
-                    Check(ticks > 0 && trigger.Enabled && trigger.Text == "测试控制接口" &&
+                    finally { server.Release(); }
+                    PumpUntil(() => !Field<bool>(form, "controllerTestRunning"), "response never finished");
+                    Check(trigger.Enabled && trigger.Text == "测试控制接口" &&
                         Field<Label>(form, "statusLabel").Text.Contains("检查成功"), "UI responsiveness/completion");
+                    server.HoldNext();
                     method.Invoke(form, new object[] { trigger, EventArgs.Empty });
-                    form.Close();
-                    watch.Restart();
-                    while (Field<bool>(form, "controllerTestRunning") && watch.ElapsedMilliseconds < 6000)
+                    try
                     {
-                        Application.DoEvents();
-                        Thread.Sleep(5);
+                        PumpUntil(() => server.RequestReceived, "close fixture never received a request");
+                        form.Close();
                     }
-                    Check(!Field<bool>(form, "controllerTestRunning"), "closing during check did not finish safely");
+                    finally { server.Release(); }
+                    PumpUntil(() => !Field<bool>(form, "controllerTestRunning"), "closing during check did not finish safely");
                     Check(!Directory.Exists(user), "test wrote user settings");
                 }
             }
