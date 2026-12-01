@@ -79,7 +79,6 @@ namespace CodexProxyManager
             settings = LoadSettingsOrDefault(userRoot);
 
             Text = firstRun ? "Codex Proxy Manager · 首次配置" : "Codex Proxy Manager · 代理档案";
-            Icon = SystemIcons.Shield;
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -144,16 +143,12 @@ namespace CodexProxyManager
                 ForeColor = palette.TextPrimary
             }, 0, 0);
 
-            profileList = new ListBox
+            profileList = new UiListBox
             {
                 Dock = DockStyle.Fill,
-                BackColor = palette.SurfaceInput,
-                ForeColor = palette.TextPrimary,
-                BorderStyle = BorderStyle.FixedSingle,
-                IntegralHeight = false,
-                ItemHeight = 26,
                 Margin = new Padding(0, 6, 0, 8)
             };
+            ((UiListBox)profileList).ApplyTheme(palette);
             profileList.SelectedIndexChanged += ProfileSelectionChanged;
             left.Controls.Add(profileList, 0, 1);
 
@@ -751,6 +746,22 @@ namespace CodexProxyManager
             }
         }
 
+        protected override bool ProcessDialogKey(Keys keyData)
+        {
+            if (keyData != Keys.Escape) return base.ProcessDialogKey(keyData);
+            // X and Esc share the existing close/save logic; never invoke the
+            // explicit Finish action or set DialogResult while an import is pending.
+            if (!importRunning) Close();
+            return true;
+        }
+
+        internal static void SetTestButtonPending(Button button, bool pending, string originalText)
+        {
+            if (button == null || button.IsDisposed) return;
+            button.Text = pending ? "测试中…" : originalText;
+            button.Enabled = !pending;
+        }
+
         private void UpdateSourcePanels()
         {
             subscriptionPanel.Visible = sourceTypeBox.SelectedIndex == 0;
@@ -771,8 +782,9 @@ namespace CodexProxyManager
             string host = localHostBox.Text.Trim();
             int port = Convert.ToInt32(localPortBox.Value);
             Button trigger = sender as Button;
+            string buttonText = trigger == null ? null : trigger.Text;
             localTestRunning = true;
-            if (trigger != null) trigger.Enabled = false;
+            SetTestButtonPending(trigger, true, buttonText);
             SetStatus("正在检查本次填写的上游端口…", true);
             try
             {
@@ -798,7 +810,7 @@ namespace CodexProxyManager
             finally
             {
                 localTestRunning = false;
-                if (trigger != null && !trigger.IsDisposed) trigger.Enabled = true;
+                SetTestButtonPending(trigger, false, buttonText);
             }
         }
 
@@ -806,8 +818,9 @@ namespace CodexProxyManager
         {
             if (controllerTestRunning) return;
             Button trigger = sender as Button;
+            string buttonText = trigger == null ? null : trigger.Text;
             controllerTestRunning = true;
-            if (trigger != null) trigger.Enabled = false;
+            SetTestButtonPending(trigger, true, buttonText);
             try
             {
                 string baseUrl = StartupConfiguration.NormalizeControllerUrl(externalControllerBox.Text);
@@ -824,7 +837,7 @@ namespace CodexProxyManager
             finally
             {
                 controllerTestRunning = false;
-                if (trigger != null && !trigger.IsDisposed) trigger.Enabled = true;
+                SetTestButtonPending(trigger, false, buttonText);
             }
         }
 

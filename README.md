@@ -5,7 +5,7 @@
 **面向 Windows 的轻量级应用隔离代理管理器**  
 让 Codex 及兼容桌面应用走独立代理入口，而不改动 Windows 系统代理或全局环境变量。
 
-[![Stable Release](https://img.shields.io/badge/release-v1.2.2-3B82F6?style=flat-square)](https://github.com/Aenica-Rinko/codex-proxy-manager/releases/tag/v1.2.2)
+[![Release candidate v1.2.3](https://img.shields.io/badge/release%20candidate-v1.2.3-3B82F6?style=flat-square)](docs/RELEASE_NOTES.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-0F172A?style=flat-square)](#-快速上手)
 [![Runtime](https://img.shields.io/badge/.NET%20Framework-4.7.2%2B-2563EB?style=flat-square)](#-快速上手)
 [![License](https://img.shields.io/badge/license-GPL--3.0--only-16A34A?style=flat-square)](LICENSE)
@@ -68,7 +68,7 @@
 
 ### 方式一：下载预编译管理器包
 
-前往 [GitHub Releases](https://github.com/Aenica-Rinko/codex-proxy-manager/releases) 下载对应版本的 `CodexProxyManager-v*-manager-only.zip` 与同名 `.sha256` 校验文件：
+前往 [GitHub Releases](https://github.com/Aenica-Rinko/codex-proxy-manager/releases) 下载已发布版本的 `CodexProxyManager-v*-manager-only.zip` 与同名 `.sha256` 校验文件。v1.2.3 在发布获准前仅作为本地候选：
 
 1. 完整解压到可写目录（保留 EXE 同级的 `YamlDotNet.dll`，切勿在压缩包内直接运行）。
 2. 参考 [快速入门](docs/QUICKSTART.md) 自行准备 Windows x64 版 **Mihomo 核心**（`runtime/mihomo.exe`）及规则库（`runtime/data/GeoSite.dat`、`runtime/data/geoip.metadb`）。

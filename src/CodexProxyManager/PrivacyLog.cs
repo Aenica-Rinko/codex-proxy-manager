@@ -70,15 +70,24 @@ namespace CodexProxyManager
 
         internal static bool SafePath(string path)
         {
-            if (String.IsNullOrEmpty(path) || !Path.IsPathRooted(path)) return false;
-            string current = Path.GetFullPath(path);
-            while (!String.IsNullOrEmpty(current))
+            try
             {
-                if ((File.Exists(current) || Directory.Exists(current)) &&
-                    (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
-                current = Path.GetDirectoryName(current);
+                if (String.IsNullOrEmpty(path) || !Path.IsPathRooted(path) ||
+                    path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal)) return false;
+                string root = Path.GetPathRoot(path);
+                if (String.IsNullOrEmpty(root) || root.EndsWith(":", StringComparison.Ordinal) ||
+                    path.IndexOf(':', root.Length) >= 0) return false;
+                string current = Path.GetFullPath(path);
+                while (!String.IsNullOrEmpty(current))
+                {
+                    try { if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false; }
+                    catch (FileNotFoundException) { }
+                    catch (DirectoryNotFoundException) { }
+                    current = Path.GetDirectoryName(current);
+                }
+                return true;
             }
-            return true;
+            catch { return false; }
         }
 
         internal static void Rotate(string path)

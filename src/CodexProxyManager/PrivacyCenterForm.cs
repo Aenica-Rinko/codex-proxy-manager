@@ -18,7 +18,7 @@ namespace CodexProxyManager
         private readonly Label appLabel, rtcState, dnsState, quicState, result;
         private readonly UiButton edit, probe, logs, clear;
         private readonly CheckBox screenshot;
-        private readonly CancellationTokenSource cancellation = new CancellationTokenSource();
+        private readonly UiOperation cancellation = new UiOperation();
         private readonly ThemePalette palette = UiTheme.Current;
         private bool running;
 
@@ -123,7 +123,7 @@ namespace CodexProxyManager
             screenshot.CheckedChanged += delegate { dashboard.SetScreenshotPrivacy(screenshot.Checked); RefreshStates(); };
             logs.Click += delegate
             {
-                try { Process.Start("explorer.exe", logsDirectory); }
+                try { using (Process opened = Process.Start(new ProcessStartInfo(logsDirectory) { UseShellExecute = true })) { } }
                 catch { result.Text = "日志目录无法打开。"; }
             };
             clear.Click += delegate
@@ -135,7 +135,8 @@ namespace CodexProxyManager
                 catch { result.Text = "清理未完成；请检查目录权限，程序不会删除链接或其他文件。"; }
             };
             probe.Click += async delegate { await RunProbe(); };
-            FormClosed += delegate { cancellation.Cancel(); };
+            FormClosed += delegate { cancellation.Dispose(); };
+            Disposed += delegate { cancellation.Dispose(); };
             RefreshStates();
         }
 
@@ -238,18 +239,18 @@ namespace CodexProxyManager
             result.ForeColor = palette.TextSecondary;
             try
             {
-                BrowserProbeResult checkedResult = await Task.Run(delegate { return BrowserPrivacyProbe.Run(app, cancellation.Token); });
-                if (IsDisposed) return;
+                BrowserProbeResult checkedResult = await cancellation.Run(delegate(CancellationToken token) { return BrowserPrivacyProbe.Run(app, token); });
+                if (IsDisposed || cancellation.IsClosed) return;
                 result.Text = checkedResult.Message;
                 result.ForeColor = checkedResult.Passed ? palette.Success : palette.Warning;
                 if (checkedResult.Passed) { rtcState.Text = "隔离本地测试通过 · 当前会话未验证"; rtcState.ForeColor = palette.Success; }
             }
-            catch (OperationCanceledException) { if (!IsDisposed) result.Text = "测试取消或超时；效果未验证。"; }
-            catch { if (!IsDisposed) result.Text = "本地测试无法完成；效果未验证。"; }
+            catch (OperationCanceledException) { if (!IsDisposed && !cancellation.IsClosed) result.Text = "测试取消或超时；效果未验证。"; }
+            catch { if (!IsDisposed && !cancellation.IsClosed) result.Text = "本地测试无法完成；效果未验证。"; }
             finally
             {
                 running = false;
-                if (!IsDisposed)
+                if (!IsDisposed && !cancellation.IsClosed)
                 {
                     bool wasPassed = rtcState.Text.StartsWith("隔离本地测试通过", StringComparison.Ordinal);
                     RefreshStates();

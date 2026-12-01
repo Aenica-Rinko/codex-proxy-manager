@@ -21,6 +21,9 @@ namespace CodexProxyManager
             if (sort == 1) nodes = nodes.OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase);
             if (sort == 2) nodes = nodes.OrderBy(n => n.Delay > 0 ? n.Delay : Int32.MaxValue)
                 .ThenBy(n => n.Name, StringComparer.OrdinalIgnoreCase);
+            if (sort == 3) nodes = nodes.OrderByDescending(n => n.Name, StringComparer.OrdinalIgnoreCase);
+            if (sort == 4) nodes = nodes.OrderBy(n => n.Delay <= 0).ThenByDescending(n => n.Delay)
+                .ThenBy(n => n.Name, StringComparer.OrdinalIgnoreCase);
             return nodes.ToList();
         }
     }

@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Rinko
 // SPDX-License-Identifier: GPL-3.0-only
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace CodexProxyManager
@@ -160,7 +162,28 @@ namespace CodexProxyManager
 
     internal static class UiTheme
     {
+        private const int DwmaUseImmersiveDarkMode = 20;
+        private const int DwmaUseImmersiveDarkModeLegacy = 19;
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+        [DllImport("user32.dll")]
+        private static extern bool RedrawWindow(IntPtr hwnd, IntPtr updateRect, IntPtr updateRegion, uint flags);
+
         private static bool currentLight;
+        private static readonly Dictionary<Tuple<string, float, FontStyle>, Font> fonts =
+            new Dictionary<Tuple<string, float, FontStyle>, Font>();
+
+        static UiTheme()
+        {
+            AppDomain.CurrentDomain.ProcessExit += delegate
+            {
+                lock (fonts)
+                {
+                    foreach (Font font in fonts.Values) font.Dispose();
+                    fonts.Clear();
+                }
+            };
+        }
 
         internal static bool IsLight
         {
@@ -180,17 +203,30 @@ namespace CodexProxyManager
 
         internal static Font HeadingFont(float size)
         {
-            return new Font("Microsoft YaHei UI", size, FontStyle.Bold);
+            return SharedFont("Microsoft YaHei UI", size, FontStyle.Bold);
         }
 
         internal static Font BodyFont(float size, FontStyle style)
         {
-            return new Font("Microsoft YaHei UI", size, style);
+            return SharedFont("Microsoft YaHei UI", size, style);
         }
 
         internal static Font MonoFont(float size)
         {
-            return new Font("Consolas", size, FontStyle.Regular);
+            return SharedFont("Consolas", size, FontStyle.Regular);
+        }
+
+        // Controls borrow a bounded set of design-token fonts for process lifetime.
+        // Do not dispose these on individual dialogs: another window may use them.
+        internal static Font SharedFont(string family, float size, FontStyle style)
+        {
+            var key = Tuple.Create(family, size, style);
+            lock (fonts)
+            {
+                Font font;
+                if (!fonts.TryGetValue(key, out font)) fonts.Add(key, font = new Font(family, size, style));
+                return font;
+            }
         }
 
         internal static void StyleForm(Form form, bool light)
@@ -200,6 +236,36 @@ namespace CodexProxyManager
             form.ForeColor = palette.TextPrimary;
             form.Font = BodyFont(10F, FontStyle.Regular);
             form.AutoScaleMode = AutoScaleMode.Font;
+            StyleWindow(form, delegate { return light; });
+        }
+
+        internal static void StyleWindow(Form form, Func<bool> light)
+        {
+            try
+            {
+                Icon owned = BrandIcons.Create(Math.Max(32, SystemInformation.IconSize.Width), null);
+                try { form.Icon = owned; }
+                catch { owned.Dispose(); throw; }
+                form.Disposed += delegate { owned.Dispose(); };
+            }
+            catch (ExternalException) { } // Use the platform default if GDI is unavailable.
+            form.HandleCreated += delegate { SetTitleBarTheme(form, light()); };
+            if (form.IsHandleCreated) SetTitleBarTheme(form, light());
+        }
+
+        internal static void SetTitleBarTheme(Form form, bool light)
+        {
+            if (!form.IsHandleCreated || form.IsDisposed) return;
+            IntPtr handle = form.Handle;
+            int dark = light ? 0 : 1;
+            if (TryTitleBarAttributes(delegate(int attribute) { return DwmSetWindowAttribute(handle, attribute, ref dark, sizeof(int)); }))
+                RedrawWindow(handle, IntPtr.Zero, IntPtr.Zero, 0x0401); // RDW_FRAME | RDW_INVALIDATE
+        }
+
+        internal static bool TryTitleBarAttributes(Func<int, int> apply)
+        {
+            try { return apply(DwmaUseImmersiveDarkMode) == 0 || apply(DwmaUseImmersiveDarkModeLegacy) == 0; }
+            catch { return false; } // Older Windows, disabled composition or missing DLL/entry point.
         }
 
         internal static Color ResolveHostBackColor(Control control, ThemePalette palette)
@@ -250,11 +316,12 @@ namespace CodexProxyManager
                 numeric.BackColor = palette.SurfaceInput;
                 numeric.ForeColor = palette.TextPrimary;
             }
-            var listBox = root as ListBox;
-            if (listBox != null)
+            var styledList = root as UiListBox;
+            if (styledList != null) styledList.ApplyTheme(palette);
+            else if (root is ListBox)
             {
-                listBox.BackColor = palette.SurfaceInput;
-                listBox.ForeColor = palette.TextPrimary;
+                root.BackColor = palette.SurfaceInput;
+                root.ForeColor = palette.TextPrimary;
             }
             var check = root as CheckBox;
             if (check != null)
@@ -356,11 +423,14 @@ namespace CodexProxyManager
 
                 if (AccentStrip.HasValue && rect.Height > 16)
                 {
-                    Region previous = g.Clip;
-                    g.SetClip(path, CombineMode.Intersect);
-                    using (var strip = new SolidBrush(AccentStrip.Value))
-                        g.FillRectangle(strip, 0, 0, 4, Height);
-                    g.Clip = previous;
+                    GraphicsState previous = g.Save();
+                    try
+                    {
+                        g.SetClip(path, CombineMode.Intersect);
+                        using (var strip = new SolidBrush(AccentStrip.Value))
+                            g.FillRectangle(strip, 0, 0, 4, Height);
+                    }
+                    finally { g.Restore(previous); }
                 }
             }
         }
@@ -387,6 +457,10 @@ namespace CodexProxyManager
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(this, palette)))
+                e.Graphics.FillRectangle(clear, ClientRectangle);
+            using (var fill = new SolidBrush(palette.Sidebar))
+                e.Graphics.FillRectangle(fill, ClientRectangle);
             base.OnPaint(e);
             using (var pen = new Pen(palette.BorderSubtle, 1F))
                 e.Graphics.DrawLine(pen, Width - 1, 0, Width - 1, Height);
@@ -420,10 +494,16 @@ namespace CodexProxyManager
             ThemePalette theme = palette ?? UiTheme.Current;
             Color parentBg = UiTheme.ResolveHostBackColor(this, theme);
             using (var clear = new SolidBrush(parentBg)) g.FillRectangle(clear, ClientRectangle);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            DrawMark(g, ClientRectangle, theme);
+        }
 
-            Rectangle box = new Rectangle(1, 1, Width - 3, Height - 3);
-            using (GraphicsPath path = UiGraphics.RoundedRect(box, 9))
+        internal static void DrawMark(Graphics g, Rectangle bounds, ThemePalette palette)
+        {
+            if (bounds.Width < 4 || bounds.Height < 4) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float scale = Math.Min(bounds.Width, bounds.Height) / 34F;
+            Rectangle box = new Rectangle(bounds.X + 1, bounds.Y + 1, bounds.Width - 3, bounds.Height - 3);
+            using (GraphicsPath path = UiGraphics.RoundedRect(box, Math.Max(1, (int)(9 * scale))))
             using (var grad = new LinearGradientBrush(box, palette.Accent, palette.AccentPressed, 45F))
             {
                 g.FillPath(grad, path);
@@ -432,23 +512,23 @@ namespace CodexProxyManager
             }
 
             // Minimalist shield + routing node motif.
-            float cx = Width / 2F;
-            float cy = Height / 2F;
-            using (var pen = new Pen(Color.White, 1.8F))
+            float cx = bounds.X + bounds.Width / 2F;
+            float cy = bounds.Y + bounds.Height / 2F;
+            using (var pen = new Pen(Color.White, 1.8F * scale))
             {
                 pen.LineJoin = LineJoin.Round;
                 PointF[] shield = {
-                    new PointF(cx, cy - 8.5F),
-                    new PointF(cx + 7F, cy - 5.5F),
-                    new PointF(cx + 6.5F, cy + 1.5F),
-                    new PointF(cx, cy + 8.5F),
-                    new PointF(cx - 6.5F, cy + 1.5F),
-                    new PointF(cx - 7F, cy - 5.5F)
+                    new PointF(cx, cy - 8.5F * scale),
+                    new PointF(cx + 7F * scale, cy - 5.5F * scale),
+                    new PointF(cx + 6.5F * scale, cy + 1.5F * scale),
+                    new PointF(cx, cy + 8.5F * scale),
+                    new PointF(cx - 6.5F * scale, cy + 1.5F * scale),
+                    new PointF(cx - 7F * scale, cy - 5.5F * scale)
                 };
                 g.DrawPolygon(pen, shield);
             }
             using (var dot = new SolidBrush(Color.White))
-                g.FillEllipse(dot, cx - 2.3F, cy - 2.3F, 4.6F, 4.6F);
+                g.FillEllipse(dot, cx - 2.3F * scale, cy - 2.3F * scale, 4.6F * scale, 4.6F * scale);
         }
     }
 }

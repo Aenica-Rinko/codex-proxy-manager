@@ -28,6 +28,7 @@ replaceable backend.
 - `PrivacyProtection`: per-app optional launch restrictions for WebRTC, browser host resolution and QUIC. Requests are not enforcement guarantees; Electron may ignore WebRTC switches. No global policies or firewall rules are written.
 - `ApplicationConfiguration`: backward-compatible app registry, per-app profile bindings, executable validation and process-scoped session configuration.
 - `ApplicationManagerForm`: app onboarding, edit, removal, and selection UI.
+- `UiTheme` / `UiChrome`: native DWM theme with legacy fallback, shared fonts, owned vector icon handles, themed lists and public-only shell notifications. Dashboard gestures use the same node identity and operation guards as the regular buttons.
 - `Diagnostics`: read-only state collection, process-filtered connection counts, bounded local API reads, and allowlisted report messages.
 - `DiagnosticsForm`: asynchronous checks, opt-in node probe, and local export of the displayed report.
 - `NodeCatalog` / `NodePreferences`: display-only search/sort and atomic per-profile favorite storage.
@@ -160,7 +161,7 @@ UnitOnly tests omit installed-Codex and core-dependent integration; the complete
 test mode retains those checks. Earlier releases have passed hosted CI; a new
 local revision is not validated there until its own run passes. The project's original source is GPL-3.0-only,
 attributed to Rinko; third-party licenses remain separate. Public distribution
-remains gated by RELEASE_CHECKLIST.md; this is not a signed, full-runtime v1.0 release.
+remains gated by RELEASE_CHECKLIST.md; the v1.2.3 candidate is an unsigned manager-only package.
 
 ## v0.10.1 acceptance fix
 

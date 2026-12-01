@@ -11,7 +11,7 @@ namespace CodexProxyManager
     {
         private ManagerSettings settings;
         private readonly string settingsPath;
-        private readonly ListBox apps = new ListBox();
+        private readonly ListBox apps = new UiListBox();
         private readonly TextBox nameBox = new TextBox();
         private readonly TextBox executableBox = new TextBox();
         private readonly UiComboBox modeBox = new UiComboBox();
@@ -89,11 +89,7 @@ namespace CodexProxyManager
             }, 0, 0);
 
             apps.Dock = DockStyle.Fill;
-            apps.BackColor = palette.SurfaceInput;
-            apps.ForeColor = palette.TextPrimary;
-            apps.BorderStyle = BorderStyle.FixedSingle;
-            apps.IntegralHeight = false;
-            apps.ItemHeight = 26;
+            ((UiListBox)apps).ApplyTheme(palette);
             apps.Margin = new Padding(0, 6, 0, 10);
             leftLayout.Controls.Add(apps, 0, 1);
 

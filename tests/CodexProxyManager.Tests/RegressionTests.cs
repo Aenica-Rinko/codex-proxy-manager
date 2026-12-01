@@ -112,6 +112,7 @@ namespace CodexProxyManager
                 LocalFileImportTests.Run(scratch);
                 StrategyTests.Run(scratch);
                 LaunchUxTests.Run(scratch);
+                DiagnosticsTests.RunFirstRun(scratch);
                 if (Array.IndexOf(args, "--unit-only") >= 0)
                 {
                     Assert(before == RegistrySnapshot(), "Unit tests changed Windows proxy settings");

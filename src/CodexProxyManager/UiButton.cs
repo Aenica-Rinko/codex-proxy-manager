@@ -195,6 +195,7 @@ namespace CodexProxyManager
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
             ThemePalette theme = palette ?? UiTheme.Current;
+            using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(this, theme))) e.Graphics.FillRectangle(clear, e.Bounds);
             bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
             Color bg = selected ? theme.ListRowSelected : theme.Surface;
             using (var brush = new SolidBrush(bg)) e.Graphics.FillRectangle(brush, e.Bounds);

@@ -134,21 +134,23 @@ namespace CodexProxyManager
 
         private void DrawHeader(object sender, DrawListViewColumnHeaderEventArgs e)
         {
+            using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(list, palette))) e.Graphics.FillRectangle(clear, e.Bounds);
             using (var bg = new SolidBrush(palette.SurfaceElevated)) e.Graphics.FillRectangle(bg, e.Bounds);
             using (var sep = new Pen(palette.Border, 1F)) e.Graphics.DrawLine(sep, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-            TextRenderer.DrawText(e.Graphics, e.Header.Text, UiTheme.BodyFont(9F, FontStyle.Bold),
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, Font,
                 new Rectangle(e.Bounds.X + 10, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 14), e.Bounds.Height),
                 palette.TextMuted, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
         }
 
         private void DrawSubItem(object sender, DrawListViewSubItemEventArgs e)
         {
+            using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(list, palette))) e.Graphics.FillRectangle(clear, e.Bounds);
             Color bg = e.Item.Selected ? palette.ListRowSelected : (e.ItemIndex % 2 == 1 ? palette.ListRowAlt : palette.Surface);
             using (var fill = new SolidBrush(bg)) e.Graphics.FillRectangle(fill, e.Bounds);
             using (var sep = new Pen(palette.BorderSubtle, 1F)) e.Graphics.DrawLine(sep, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
             Color fg = palette.TextPrimary;
             if (e.ColumnIndex == 1)
-                fg = e.SubItem.Text.Contains("主窗口") ? palette.Success : palette.Warning;
+                fg = e.SubItem.Text == "检测到主窗口" ? palette.Success : palette.Warning;
             else if (e.ColumnIndex == 2)
                 fg = palette.TextSecondary;
             TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Font,

@@ -269,6 +269,9 @@ namespace CodexProxyManager
         private string preferredProxyGroupName;
         private string activeProfileName;
         private readonly NotifyIcon tray;
+        private readonly TrayBrand trayBrand;
+        private readonly TrayHideHint trayHideHint = new TrayHideHint();
+        private bool trayReleased;
         private readonly ToolStripMenuItem statusItem;
         private readonly ToolStripMenuItem startItem;
         private readonly ToolStripMenuItem stopItem;
@@ -357,6 +360,7 @@ namespace CodexProxyManager
             host.StartRequested += delegate { BeginStart(); };
             host.StopRequested += delegate { BeginStop(true); };
             host.TestRequested += delegate { BeginLatencyTest(); };
+            host.NodeProbeRequested += BeginLatencyProbe;
             host.FastestRequested += delegate { BeginFastestSelection(false); };
             host.RefreshProvidersRequested += delegate { BeginProviderRefresh(); };
             host.NodeSwitchRequested += delegate(string node) { BeginNodeSwitch(node); };
@@ -401,7 +405,12 @@ namespace CodexProxyManager
             startItem.Click += delegate { BeginStart(); };
             stopItem.Click += delegate { BeginStop(true); };
             profilesItem.Click += delegate { OpenProfileManager(); };
-            openItem.Click += delegate { if (!host.ScreenshotPrivacy) Process.Start("explorer.exe", startup.UserDataRoot); };
+            openItem.Click += delegate
+            {
+                if (host.ScreenshotPrivacy) return;
+                try { using (Process opened = Process.Start(new ProcessStartInfo(startup.UserDataRoot) { UseShellExecute = true })) { } }
+                catch { ShowError("无法打开用户数据目录，请检查目录权限。"); }
+            };
             menu.Opening += delegate
             {
                 profilesItem.Enabled = !busy && EnsureCoordinator().Phase == SessionPhase.Idle && !host.ScreenshotPrivacy;
@@ -419,7 +428,9 @@ namespace CodexProxyManager
             menu.Items.Add(exitItem);
 
             tray = new NotifyIcon();
-            tray.Icon = SystemIcons.Shield;
+            tray.Icon = SystemIcons.Application; // Platform fallback if drawing is unavailable.
+            trayBrand = new TrayBrand(tray);
+            trayBrand.Set(EntryIndicator.Stopped);
             tray.Text = "Codex 专用代理管理器";
             tray.ContextMenuStrip = menu;
             tray.Visible = true;
@@ -453,12 +464,13 @@ namespace CodexProxyManager
             SessionCoordinator state = EnsureCoordinator();
             SessionPhase phase = state.Phase;
             bool pending = phase == SessionPhase.CleanupPending;
+            if (trayBrand != null) trayBrand.Set(BrandIcons.ForTray(phase, state.CoreReachable));
             if (busy)
                 SetStatus("状态：正在处理…");
             else if (pending)
                 SetStatus("状态：清理未完成 · 可重试");
             else if (sessionActive && state.CoreReachable)
-                SetStatus("状态：运行中 · " + mixedPort);
+                SetStatus("状态：运行中 · 本地入口可用");
             else if (sessionActive)
                 SetStatus("状态：入口待检查 / 暂不可达");
             else
@@ -524,13 +536,15 @@ namespace CodexProxyManager
             {
                 meter.Reset();
                 previousDownloadTotal = 0;
-                host.UpdateStatus(false, busy ? "正在处理" : "已停止", "—", 0, 0, 0, 0, 0);
+                host.UpdateStatusWithIndicator(false, busy ? "正在处理" : "已停止", "—", 0, 0, 0, 0, 0, false,
+                    BrandIcons.ForTray(state.Phase, state.CoreReachable));
                 return;
             }
             if (busy)
             {
-                host.UpdateStatus(true, "正在处理", currentNodeName, 0, 0,
-                    meter.PreviousDownloadTotal, meter.PreviousUploadTotal, 0);
+                host.UpdateStatusWithIndicator(true, "正在处理", currentNodeName, 0, 0,
+                    meter.PreviousDownloadTotal, meter.PreviousUploadTotal, 0, false,
+                    BrandIcons.ForTray(state.Phase, state.CoreReachable));
                 return;
             }
 
@@ -556,15 +570,17 @@ namespace CodexProxyManager
                     if (traffic == null)
                     {
                         meter.ClearSampleTimestamp();
-                        host.UpdateStatus(true, reachable ? "控制接口暂不可用" : "代理入口不可达", currentNodeName,
-                            0, 0, meter.PreviousDownloadTotal, meter.PreviousUploadTotal, 0);
+                        host.UpdateStatusWithIndicator(true, reachable ? "控制接口暂不可用" : "代理入口不可达", currentNodeName,
+                            0, 0, meter.PreviousDownloadTotal, meter.PreviousUploadTotal, 0, false,
+                            BrandIcons.ForTray(SessionPhase.Active, reachable));
                         return;
                     }
                     TrafficRates rates = meter.Record(traffic, DateTime.UtcNow);
                     previousDownloadTotal = rates.DownloadTotal;
-                    host.UpdateStatus(true, result.ReadFailed ? "节点信息待更新" : "入口可用", currentNodeName,
+                    host.UpdateStatusWithIndicator(true, result.ReadFailed ? "节点信息待更新" : "入口可用", currentNodeName,
                         rates.DownloadBytesPerSecond, rates.UploadBytesPerSecond,
-                        rates.DownloadTotal, rates.UploadTotal, traffic.Connections);
+                        rates.DownloadTotal, rates.UploadTotal, traffic.Connections, false,
+                        BrandIcons.ForTray(SessionPhase.Active, reachable));
                 });
             });
         }
@@ -578,18 +594,28 @@ namespace CodexProxyManager
         }
 
         private void BeginLatencyTest()
+        { BeginLatencyProbe(null); }
+
+        private void BeginLatencyProbe(string nodeName)
         {
+            if (nodeName != null && !currentNodes.Any(n => String.Equals(n.Name, nodeName, StringComparison.Ordinal))) return;
             int opRev;
             if (!EnsureCoordinator().TryBeginOperation(true, false, out opRev)) return;
             SyncProjectedState();
-            host.SetBusy(true, "正在并行测试所有节点延迟…");
+            host.SetBusy(true, nodeName == null ? "正在并行测试所有节点延迟…" : "正在测试所选节点延迟…");
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
                 {
-                    MeasureGroupDelays();
+                    if (nodeName == null) MeasureGroupDelays();
+                    else
+                    {
+                        int delay = nodeService.ProbeNode(nodeName);
+                        currentNodes = currentNodes.Select(n => String.Equals(n.Name, nodeName, StringComparison.Ordinal)
+                            ? new NodeInfo { Name = n.Name, Type = n.Type, Delay = delay } : n).ToList();
+                    }
                     Ui(delegate { host.UpdateNodes(currentNodes, currentNodeName); });
-                    Notify("节点延迟测试完成。", ToolTipIcon.Info);
+                    Notify(nodeName == null ? "节点延迟测试完成。" : "所选节点延迟测试完成。", ToolTipIcon.Info);
                 }
                 catch (Exception ex)
                 {
@@ -600,7 +626,7 @@ namespace CodexProxyManager
                 {
                     EnsureCoordinator().EndOperation();
                     SyncProjectedState();
-                    Ui(delegate { host.SetBusy(false, "节点延迟测试完成。"); });
+                    Ui(delegate { host.SetBusy(false, ""); });
                 }
             });
         }
@@ -1026,15 +1052,20 @@ namespace CodexProxyManager
         {
             Ui(delegate
             {
-                tray.BalloonTipTitle = "Codex Proxy Manager";
                 if (message.StartsWith("已切换") || message.StartsWith("连续三次"))
                     host.RecordEvent(message.StartsWith("已切换到代理档案") ? SessionEvent.ProfileChanged : SessionEvent.NodeChanged);
                 if (message.StartsWith("远程订阅刷新完成")) host.RecordEvent(SessionEvent.ProvidersUpdated);
-                tray.BalloonTipText = message;
-                if (host.ScreenshotPrivacy) tray.BalloonTipText = "操作状态已更新；截图模式下隐藏详细信息。";
-                tray.BalloonTipIcon = icon;
-                tray.ShowBalloonTip(3000);
+                if (!host.TryShowFeedback(message, icon))
+                    ShowTrayBalloon(TrayFeedback.PublicText(message), icon);
             });
+        }
+
+        private void ShowTrayBalloon(string message, ToolTipIcon icon)
+        {
+            tray.BalloonTipTitle = "Codex Proxy Manager";
+            tray.BalloonTipText = message;
+            tray.BalloonTipIcon = icon;
+            tray.ShowBalloonTip(3000);
         }
 
         private void ShowError(string message)
@@ -1085,8 +1116,6 @@ namespace CodexProxyManager
                 {
                     allowExit = true;
                     timer.Stop();
-                    tray.Visible = false;
-                    tray.Dispose();
                     host.Close();
                     ExitThread();
                 });
@@ -1099,12 +1128,36 @@ namespace CodexProxyManager
             {
                 e.Cancel = true;
                 host.Hide();
+                if (tray != null && trayHideHint != null && trayHideHint.Take(e.CloseReason))
+                {
+                    ShowTrayBalloon("已隐藏到系统托盘；正在运行的代理会继续在后台工作。右键托盘图标可退出管理器。", ToolTipIcon.Info);
+                }
             }
         }
 
         protected override void ExitThreadCore()
         {
             try { if (File.Exists(statePath)) EndSessionCore(); } catch { }
+            if (tray != null && !trayReleased)
+            {
+                trayReleased = true;
+                if (timer != null) { timer.Stop(); timer.Dispose(); }
+                ContextMenuStrip menu = tray.ContextMenuStrip;
+                tray.ContextMenuStrip = null;
+                try
+                {
+                    tray.Visible = false;
+                }
+                finally
+                {
+                    try { if (trayBrand != null) trayBrand.Dispose(); }
+                    finally
+                    {
+                        tray.Dispose();
+                        if (menu != null) menu.Dispose();
+                    }
+                }
+            }
             Program.AppendLog(managerLog, "Manager exited.");
             base.ExitThreadCore();
         }

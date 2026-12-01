@@ -60,17 +60,14 @@ namespace CodexProxyManager
 
             var card = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(0, 4, 0, 10) };
             card.ApplyTheme(palette);
-            members = new ListBox
+            members = new UiListBox
             {
                 Dock = DockStyle.Fill,
                 HorizontalScrollbar = true,
-                BorderStyle = BorderStyle.None,
-                BackColor = palette.Surface,
-                ForeColor = palette.TextPrimary,
                 Font = UiTheme.BodyFont(9.8F, FontStyle.Regular),
-                ItemHeight = 26,
                 AccessibleName = "组成员及引用"
             };
+            ((UiListBox)members).ApplyTheme(palette);
             card.Controls.Add(members);
             layout.Controls.Add(card, 0, 3);
 
@@ -136,8 +133,9 @@ namespace CodexProxyManager
         private void RenderGroup()
         {
             members.Items.Clear(); var group = groups.SelectedItem as StrategyGroupInfo;
-            if (group == null) return;
+            if (group == null) { ((UiListBox)members).UpdateHorizontalExtent(); return; }
             foreach (string member in group.Members) members.Items.Add(member);
+            ((UiListBox)members).UpdateHorizontalExtent();
             if (members.Items.Contains(group.Current)) members.SelectedItem = group.Current;
             status.Text = "当前出口：" + (String.IsNullOrEmpty(group.Current) ? "由核心按连接分配" : group.Current) +
                 (group.Type == "Selector" ? "\r\n双击组名可查看下级引用；选择成员后可手动切换。" : "\r\n自动组仅查看，按导入的策略与健康检查参数运行。");

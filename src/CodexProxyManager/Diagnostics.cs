@@ -19,7 +19,7 @@ namespace CodexProxyManager
         internal string CoreUrl, CoreSecret, NodeUrl, NodeSecret, GroupName;
         internal string[] ProcessNames;
         internal int MixedPort;
-        internal bool SessionActive, CoreAlive, ApplicationRunning, CleanupPending;
+        internal bool SessionActive, CoreAlive, ApplicationRunning, CleanupPending, SetupRequired;
         internal string PrivacySummary;
     }
 
@@ -55,13 +55,36 @@ namespace CodexProxyManager
 
     internal static class Diagnostics
     {
-        internal static DiagnosticInput ReadSavedInput(string projectRoot)
+        internal static void WriteExport(string path, DiagnosticReport report)
         {
-            string userRoot = StartupConfiguration.GetUserDataRoot();
-            ManagerSettings settings = StartupConfiguration.ReadSettings(Path.Combine(userRoot, "settings.json"));
+            if (report == null || !PrivacyLog.SafePath(path)) throw new InvalidDataException("报告路径不可安全写入。");
+            string temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(true)))
+                    writer.Write(report.ToText());
+                if (!PrivacyLog.SafePath(path)) throw new InvalidDataException("报告路径不可安全写入。");
+                if (File.Exists(path)) File.Replace(temporary, path, null);
+                else File.Move(temporary, path);
+            }
+            finally { try { if (File.Exists(temporary)) File.Delete(temporary); } catch { } }
+        }
+
+        internal static DiagnosticInput ReadSavedInput(string projectRoot)
+        { return ReadSavedInput(projectRoot, StartupConfiguration.GetUserDataRoot()); }
+
+        internal static DiagnosticInput ReadSavedInput(string projectRoot, string userRoot)
+        {
+            string corePath = Path.Combine(projectRoot, "runtime", "mihomo.exe");
+            string settingsPath = Path.Combine(userRoot, "settings.json");
+            // A manager-only ZIP can be inspected straight after extraction. Without
+            // its core, do not read settings belonging to another installed copy.
+            if (!File.Exists(corePath) || !File.Exists(settingsPath))
+                return new DiagnosticInput { CorePath = corePath, CoreHome = Path.Combine(projectRoot, "runtime", "data"), SetupRequired = true };
+            ManagerSettings settings = StartupConfiguration.ReadSettings(settingsPath);
             ManagedApplication application = settings.Applications.Find(delegate(ManagedApplication app) { return app.Id == settings.ActiveApplicationId; });
             ProxyProfileDefinition profile = ApplicationConfiguration.ResolveProfile(settings, application);
-            string corePath = Path.Combine(projectRoot, "runtime", "mihomo.exe");
             string statePath = Path.Combine(userRoot, "manager-state.json");
             bool alive = false;
             if (File.Exists(statePath))
@@ -97,6 +120,13 @@ namespace CodexProxyManager
             AddFile(report, "PROFILE_FILE", input.ConfigPath);
             AddFile(report, "GEOSITE_FILE", Path.Combine(input.CoreHome, "GeoSite.dat"));
             AddFile(report, "GEOIP_FILE", Path.Combine(input.CoreHome, "geoip.metadb"));
+            if (input.SetupRequired)
+            {
+                report.Add("SESSION", "注意", "尚未完成首次配置；请使用开始使用向导。本次未读取档案或探测端口。");
+                report.Add("CORE_API", "跳过", "配置未就绪；未连接控制接口。");
+                report.Add("NODE_PROBE", "跳过", "未发送外网测试请求。");
+                return report;
+            }
             report.Add("SESSION", input.CleanupPending ? "注意" : "信息", input.CleanupPending
                 ? "专用代理清理未完成；核心可能仍在运行，请从管理器重试停止。"
                 : input.SessionActive ? "专用代理会话运行中。" : "专用代理已停止；可以检查文件和端口。启动后可检查实际流量。");
@@ -116,9 +146,10 @@ namespace CodexProxyManager
             report.Add("LOCAL_PORT", input.SessionActive ? (listening ? "通过" : "失败") : (listening ? "注意" : "通过"),
                 input.SessionActive ? (listening ? "本地入口可连接；这不代表外网可用。" : "入口无法连接，请检查核心启动结果。") :
                 (listening ? "会话未启动，但配置端口已有监听；可能有残留核心或其他程序占用。" : "配置端口目前空闲。"));
-            if (!input.SessionActive || !input.CoreAlive)
+            if (input.CleanupPending || !input.SessionActive || !input.CoreAlive)
             {
-                report.Add("CORE_API", input.SessionActive ? "失败" : "跳过", input.SessionActive ?
+                report.Add("CORE_API", input.SessionActive && !input.CleanupPending ? "失败" : "跳过", input.CleanupPending ?
+                    "清理未完成，未向控制接口发送请求。" : input.SessionActive ?
                     "本项目核心已退出，请停止后重新启动。" : "会话未启动，未向可能属于其他程序的端口发送控制请求。");
                 if (testNode) report.Add("NODE_PROBE", "跳过", "请先启动专用代理再测试当前节点。");
                 return report;

@@ -111,21 +111,19 @@ namespace CodexProxyManager
 
             var card = new UiCardPanel { Dock = DockStyle.Fill, Padding = new Padding(12), Margin = new Padding(0, 4, 0, 12) };
             card.ApplyTheme(palette);
-            var list = new ListBox
+            var list = new UiListBox
             {
                 Dock = DockStyle.Fill,
                 HorizontalScrollbar = true,
-                BorderStyle = BorderStyle.None,
-                BackColor = palette.Surface,
-                ForeColor = palette.TextPrimary,
-                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
-                ItemHeight = 24
+                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular)
             };
+            list.ApplyTheme(palette);
             Action reload = delegate
             {
                 list.Items.Clear();
                 list.Items.AddRange(history.Snapshot());
                 if (list.Items.Count == 0) list.Items.Add("本次运行暂无事件。");
+                list.UpdateHorizontalExtent();
             };
             reload();
             card.Controls.Add(list);

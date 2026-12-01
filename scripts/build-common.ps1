@@ -1,5 +1,5 @@
 $ManagerSourceFiles = @(
-    'AppInfo.cs','UiTheme.cs','GettingStartedForm.cs','ControllerProbe.cs','NodeCatalog.cs','OpenSourceFoundation.cs',
+    'AppInfo.cs','UiTheme.cs','UiChrome.cs','GettingStartedForm.cs','ControllerProbe.cs','NodeCatalog.cs','OpenSourceFoundation.cs',
     'ProfileManager.cs','LocalFileImport.cs','ImportPreviewForm.cs','ImportedTopology.cs','ProcessProxyLauncher.cs','RunningApplication.cs','LaunchReadiness.cs','ApplicationConfiguration.cs','PrivacyProtection.cs',
     'ApplicationManagerForm.cs','ApplicationProcesses.cs','ApplicationProcessesForm.cs','UiButton.cs','DesktopExperience.cs','DashboardForm.cs','PrivacyLog.cs','PrivacyCenterForm.cs','BrowserPrivacyProbe.cs',
     'Diagnostics.cs','DiagnosticsForm.cs','NodeControlService.cs','StrategyGroups.cs','StrategyGroupsForm.cs','DashboardPoller.cs','ProxySessionService.cs','RecoveryWatchdog.cs','SessionCoordinator.cs','CodexProxyManager.cs'
@@ -26,6 +26,26 @@ function Get-PackageFileMap {
     foreach ($name in (@($ManagerDocs) + @($ManagerTools))) { $map[$name] = $name }
     foreach ($name in $ManagerReleaseSourceFiles) { $map['source/' + $name] = $name }
     return $map
+}
+function Assert-ManagerOutputPath([string]$Path, [switch]$File) {
+    $full = [IO.Path]::GetFullPath($Path)
+    $root = [IO.Path]::GetPathRoot($full)
+    if ($full.Substring($root.Length).Contains(':') -or $full.StartsWith('\\?\') -or $full.StartsWith('\\.\')) {
+        throw 'Output path must not use a device or alternate stream.'
+    }
+    $cursor = $full
+    while ($cursor) {
+        try { $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] { $item = $null }
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Output must not pass through linked files or directories.'
+        }
+        if ($item -and $cursor -eq $full -and $File -and $item.PSIsContainer) {
+            throw 'A directory occupies an output file path.'
+        }
+        if ($cursor -eq $root) { break }
+        $cursor = [IO.Path]::GetDirectoryName($cursor.TrimEnd('\','/'))
+    }
 }
 function Get-VerifiedYamlDependency {
     $path = Join-Path (Split-Path -Parent $PSScriptRoot) 'third_party/YamlDotNet/YamlDotNet.dll'

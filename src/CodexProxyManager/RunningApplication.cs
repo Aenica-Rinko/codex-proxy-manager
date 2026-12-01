@@ -11,6 +11,16 @@ namespace CodexProxyManager
 {
     internal static class ProcessIdentity
     {
+        internal static bool TryTerminate(Process process, string executable, long startUtcTicks)
+        {
+            // Open and retain the kernel handle before validating identity. Kill()
+            // then uses that same Process instance/handle, not a fresh PID lookup.
+            if (process == null || process.Handle == IntPtr.Zero || !Matches(process, executable, startUtcTicks))
+                return false;
+            process.Kill();
+            return true;
+        }
+
         internal static bool Matches(Process process, string executable, long startUtcTicks)
         {
             if (process == null || String.IsNullOrWhiteSpace(executable) || startUtcTicks <= 0) return false;

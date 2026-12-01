@@ -1,5 +1,84 @@
 # Codex Proxy Manager 审查与验证记录
 
+## v1.2.3 收尾验收
+
+本轮从 v1.2.2 的体验打磨工作区收口至 v1.2.3 候选版。发布仍需维护者授权。独立验收报告记录隔离构建、复现及回归结果；此处保留此前体验阶段的历史交接信息。
+
+## v1.2.2 基线上的九项体验打磨交接
+
+2026-11-30 · 基线为 `v1.2.2` / `d604220`。本轮只调整 WinForms 显示、控件操作和反馈路径，版本号未变。改动留在工作区，等待审查；没有提交、推送、发布或替换现用 EXE。
+
+### 1–9 逐项交接
+
+| 项目 | 文件与实现 | 使用及验证要点 |
+| --- | --- | --- |
+| 1. 标题栏深浅主题 | `UiTheme.cs`：`StyleForm` 接入 `StyleWindow`，在 `HandleCreated` 时应用原生标题栏主题。`DashboardForm.SetLightTheme` 在已有句柄上立即重设。 | 首试 DWM 属性 20，失败后尝试 19；两者不支持时保留系统外观。本机 HWND 读回属性 20，深 → 浅 → 深分别为 1 → 0 → 1。 |
+| 2. 品牌图标与托盘状态 | `UiTheme.cs`、`UiChrome.cs`：`BrandEmblem.DrawMark` 供侧栏和窗口／托盘图标共享。`BrandIcons` 按状态绘点，`TrayBrand` 管理当前图标。`CodexProxyManager.cs` 连接托盘与会话状态。`ProfileManager.cs` 移除旧盾牌。 | 已停止灰；活动且入口可用绿；清理未完成、入口异常或正在进行生命周期操作为琥珀。同类别不重建；窗口和托盘资源各自释放。无外部图片或图标文件。 |
+| 3. 首次隐藏提示 | `CodexProxyManager.cs` 的 `HostFormClosing` 与 `UiChrome.cs` 的 `TrayHideHint`。 | 仅本次运行第一次由用户关闭主窗并隐藏时提示；显式退出、系统关闭不会用掉这次提示。文字不含当前应用或档案身份。 |
+| 4. 节点列表手势 | `DashboardForm.cs`：双击命中行、按 Enter、原切换按钮和右键菜单共用 `RequestNodeSwitch`；`HandleNodeKey` 处理搜索框 Esc，`CycleNodeSort` 和 `UpdateNodeSortHeaders` 同步下拉与箭头。`NodeCatalog.cs` 增加名称和延迟降序。`CodexProxyManager.cs` 的 `BeginLatencyProbe` 复用已有 `NodeControlService.ProbeNode`。 | 右键包含切换、收藏／取消收藏、测试所选节点。菜单动作再次核对原选中项，节点身份始终取 `ListViewItem.Tag`。代理停止、忙碌或清理未完成时不触发切换或测速；未测延迟两方向都排最后。右键测试与原有测速使用相同控制接口和测试目的地，只在主动点击时触发。 |
+| 5. 统一列表 | `UiChrome.cs` 的 `UiListBox` 使用 `OwnerDrawFixed`、深浅主题、交替行色和选中指示，`UiTheme.ApplyTree` 可应用主题。应用管理、代理档案、策略组与会话记录分别换用该控件。 | 保留原字段类型、数据绑定、选择事件和双击交互；策略组与会话记录显式计算长文本的横向滚动宽度。 |
+| 6. 指标和状态细节 | `DashboardForm.cs`、`UiChrome.cs`、`CodexProxyManager.cs`：入口卡使用 `UiStatusDot`，与托盘共用状态分类；实时和累计指标使用等宽字体。 | 当前入口绿点不代表外网可用；控制接口等异常仍保留文字。活动且选中节点时，列表底部提示双击或 Enter。 |
+| 7. 内联反馈 | `DashboardForm.TryShowFeedback`、`ShowInlineFeedback` 与 `UpdateFooter`；`ManagerContext.Notify` 按可见、非最小化及前台状态分发。 | 前台常规反馈停留约 4.2 秒，结束后恢复摘要；后台仍使用托盘。清理未完成优先于短时反馈。原错误弹窗和会话事件归类没有改写。 |
+| 8. 概览和密度 | `DashboardForm.cs`：提高当前应用的层级，压缩次要档案卡和快捷键文案，调整按钮区和入口文字尺寸。 | 保留“不自动启动”“不改系统代理”“停止不等于直连”“目标网站未检测”等边界。保留就绪行 `78 * layoutScale` 与现有控件名。 |
+| 9. 弹窗微交互 | `ProfileManager.cs`：`SetTestButtonPending` 显示“测试中…”并在 `finally` 恢复；`ProcessDialogKey` 让 Esc 走既有关闭逻辑。`DiagnosticsForm.UpdateSummary` 只汇总通过、注意、跳过、失败。 | 无报告时计数为破折号；“信息”不算入四类。其余应用自有弹窗继续使用原有 `CancelButton`。导入中不能用 Esc 绕过拦截；只读探测保持原有取消或安全关闭行为。 |
+
+### 文件与差异规模
+
+新增 `src/CodexProxyManager/UiChrome.cs`（249 行，已加入 `$ManagerSourceFiles`）及本地交接报告 `docs/UX_POLISH_HANDOFF.md`（不在发布包白名单内）。没有删除源文件。下面是 `git diff --stat` 的已跟踪部分；Git 不会在这条命令中显示尚未暂存的两个新增文件。
+
+```text
+ scripts/build-common.ps1                           |   2 +-
+ scripts/build.ps1                                  |   2 +-
+ scripts/test-layout.ps1                            |   4 +-
+ scripts/test.ps1                                   |   2 +-
+ src/CodexProxyManager/ApplicationManagerForm.cs    |   8 +-
+ src/CodexProxyManager/ApplicationProcessesForm.cs  |   6 +-
+ src/CodexProxyManager/CodexProxyManager.cs         |  79 +++++--
+ src/CodexProxyManager/DashboardForm.cs             | 247 +++++++++++++++++----
+ src/CodexProxyManager/DesktopExperience.cs         |  10 +-
+ src/CodexProxyManager/DiagnosticsForm.cs           |  37 ++-
+ src/CodexProxyManager/NodeCatalog.cs               |   3 +
+ src/CodexProxyManager/ProfileManager.cs            |  35 ++-
+ src/CodexProxyManager/StrategyGroupsForm.cs        |  10 +-
+ src/CodexProxyManager/UiButton.cs                  |   1 +
+ src/CodexProxyManager/UiTheme.cs                   |  96 ++++++--
+ .../ControllerProbeTests.cs                        |   8 +-
+ tests/CodexProxyManager.Tests/LaunchUxTests.cs     | 245 ++++++++++++++++++++-
+ 17 files changed, 667 insertions(+), 128 deletions(-)
+```
+
+`ApplicationProcessesForm.cs` 同时给每个自绘单元格明确清底，并把“未发现主窗口”从错误的绿色分类移回警示色。这只改变显示，不改变进程检测或终止条件。`test-layout.ps1` 新增可选 `-KeepArtifacts`，默认的隔离夹具清理行为未改。
+
+### 安全与资源
+
+- **HICON 所有权。** `BrandIcons.Create` 使用独立 ARGB 位图，临时 `GetHicon()` 在 `finally` 中由 `DestroyIcon` 释放。交给窗体或托盘的是独立的托管克隆；窗体 `Disposed` 释放它，托盘替换成功后释放上一份，退出时先隐藏并解除引用再释放。图标创建或赋值失败时释放未接管的克隆，同状态不按秒重试。测试断言替换后旧克隆已释放、退出解绑后当前克隆已释放，并且原始 HICON 销毁后返回的克隆仍可导出位图。
+- **DWM 降级。** HWND 建立后再设置；成功后请求重绘非客户区。属性 20 返回失败才尝试 19；异常或两个调用失败时保持原生外观。系统自带的文件选择器和消息框仍由 Windows 绘制，不注入钩子。
+- **不透明清底。** 新的状态点、列表和菜单，以及更新的组合框条目、节点／进程表和侧栏，先使用 `UiTheme.ResolveHostBackColor` 的不透明宿主色覆盖绘制区域，再按主题绘制。品牌图标的透明底只用于独立位图，不进入共享 WinForms 缓冲。深浅两套测试把列表缓冲先涂成洋红，检查选中、交替及无条目区域；原来的按钮脏缓冲测试继续通过。
+- **会话与隐私。** 没有修改 `SessionCoordinator.cs`、代理启动服务、隐私中心或诊断采集逻辑。主面板、托盘、诊断、隐私中心与配置入口保留 `CleanupPending` 闭环；重试仍可见，启动、切换、测速和进程结束保持受限。截图模式下菜单只显示固定动作，节点仍用 `Tag`，内联在开关切换时会丢弃旧私密文本而不是暂时遮盖。新诊断摘要只读状态计数，不显示条目内容。原配置、节点、系统代理和真实用户数据目录未在构建或测试中修改。
+
+### 实测与视觉复核
+
+| 命令 | 实际结果 |
+| --- | --- |
+| `scripts/build.ps1 -OutputDirectory <隔离目录>` | 通过。使用系统 Framework64 v4.0.30319 编译器，显式 `/langversion:5 /warn:4`，0 错误、0 警告。隔离输出是为了避免覆盖现用安装，即使 EXE 没有被占用也不覆盖。 |
+| `scripts/audit-release.ps1` | 通过；扫描 Git 可见的非忽略候选文件。检查的是工作区，不等于扫描历史。 |
+| `scripts/test-release-safety.ps1 -KeepArtifacts` | 通过；覆盖凭据样式、脱敏报错、路径穿越、备用数据流、链接及非法发布输入。 |
+| `scripts/test.ps1 -UnitOnly -KeepArtifacts` | 通过；包括旧有反射测试和新手势、原生 DWM 属性读回、图标生命周期、列表像素、反馈隐私、诊断计数、探测按钮提示与导入期间 Esc 拦截。未跑真实节点或公网集成。 |
+| `scripts/test-package.ps1 -KeepArtifacts` | PowerShell 7.6.9、Windows PowerShell 5.1.26100.9818 均通过；检查随包源码重编译、白名单、隐私隔离、哈希和目录格式。 |
+| `scripts/test-layout.ps1 -KeepArtifacts` | 两种 PowerShell 均通过；覆盖迁移、回退、同名冲突、链接、幂等和保护正在运行的隔离测试进程。 |
+| `git diff --check` | 通过。没有暂存、提交、推送或发布。 |
+
+离屏绘图目视复核了深浅概览、深浅节点页、最窄窗口的清理未完成状态、1.5 倍布局模拟、深浅诊断摘要、应用管理、首次配置、会话记录、进程清单及导入预览。发现并修正了三处实际视觉问题：快捷按钮底缘被裁、浅色会话记录错误使用深色行、最窄窗口中的“清理未完成”被省略。最终截图确认按钮轮廓和完整状态文字可见，测试数据均为示例。
+
+本轮体验阶段使用隔离构建、合成数据和测试夹具；正式验收另行验证。
+
+### Antigravity 复审重点
+
+1. **原生桌面表现。** 离屏截图不代表 DWM 合成后的实际标题栏色彩，属性读回只覆盖本机。请在真实 Windows 10/11 会话测试旧属性降级、切主题、跨显示器 DPI、任务栏缩放及 Windows 高对比度。通知是否弹出、何时消失由 Windows 通知设置决定。
+2. **交互临界点。** 用真实鼠标、键盘验证右键命中、菜单打开时刷新或过滤切走原选中项、连续双击、多任务切窗和托盘隐藏恢复。自动测试直接触发 WinForms 事件及按键分支；没有做物理鼠标或 Windows 通知中心的端到端回放。
+3. **保存与隐私边界。** 保持 Esc 与窗口 X 的既有语义，不把 Esc 绑定到档案“完成”按钮。检查最窄窗口、长节点名及字体回退；截图模式只覆盖本应用界面，不能撤回此前已经交给 Windows 的通知，也不代表网络层防泄漏。
+4. **长期资源。** 已检查分配／释放路径和单次替换、退出；仍建议长时间循环打开弹窗、切换会话／主题，并观察 Windows USER/GDI 对象计数，确认没有累积。在未完成复审和发布授权前，保持本地改动，不覆盖正式 v1.2.2 附件。
+
 ## 2026-11-29 · v1.2.2 补丁交接给 Antigravity
 
 **基线**：公开 v1.2.1（提交 `a11f163`）。保留现有 WinForms 设计、双主题、应用进程管理和进程级代理边界。v1.2.2 是本地候选版；未推送、未上传、未覆盖正在使用的版本。

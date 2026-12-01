@@ -118,7 +118,7 @@ namespace CodexProxyManager
                 var constructor = typeof(ProfileManagerForm).GetConstructor(BindingFlags.NonPublic | BindingFlags.Instance,
                     null, new[] { typeof(string), typeof(string), typeof(bool) }, null);
                 using (var form = (Form)constructor.Invoke(new object[] { scratch, user, true }))
-                using (var trigger = new Button())
+                using (var trigger = new Button { Text = "测试控制接口" })
                 using (var timer = new System.Windows.Forms.Timer { Interval = 20 })
                 {
                     IntPtr handle = form.Handle;
@@ -130,13 +130,15 @@ namespace CodexProxyManager
                     var method = typeof(ProfileManagerForm).GetMethod("TestExternalController", BindingFlags.NonPublic | BindingFlags.Instance);
                     var watch = Stopwatch.StartNew();
                     method.Invoke(form, new object[] { trigger, EventArgs.Empty });
-                    Check(watch.ElapsedMilliseconds < 300 && !trigger.Enabled, "test blocks UI / repeat button not disabled");
+                    Check(watch.ElapsedMilliseconds < 300 && !trigger.Enabled && trigger.Text == "测试中…",
+                        "test blocks UI / pending button feedback missing");
                     while (Field<bool>(form, "controllerTestRunning") && watch.ElapsedMilliseconds < 6000)
                     {
                         Application.DoEvents();
                         Thread.Sleep(5);
                     }
-                    Check(ticks > 0 && trigger.Enabled && Field<Label>(form, "statusLabel").Text.Contains("检查成功"), "UI responsiveness/completion");
+                    Check(ticks > 0 && trigger.Enabled && trigger.Text == "测试控制接口" &&
+                        Field<Label>(form, "statusLabel").Text.Contains("检查成功"), "UI responsiveness/completion");
                     method.Invoke(form, new object[] { trigger, EventArgs.Empty });
                     form.Close();
                     watch.Restart();

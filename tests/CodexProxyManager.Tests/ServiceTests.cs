@@ -163,6 +163,22 @@ namespace CodexProxyManager
             pendingWithoutCompletion.EndOperation();
             Check(pendingWithoutCompletion.Phase == SessionPhase.CleanupPending, "missing stop completion silently allowed idle");
 
+            foreach (Func<bool> exitStatus in new Func<bool>[] { delegate { return false; },
+                delegate { throw new InvalidOperationException("fixture cannot observe core exit"); } })
+            {
+                var unknown = new SessionCoordinator();
+                Check(unknown.TryBeginStop(out opRev), "stop guard fixture did not start");
+                bool stopRejected = false;
+                try { unknown.CompleteCleanup(delegate { ProxySessionService.ConfirmCoreExited(exitStatus); }); }
+                catch (IOException) { stopRejected = true; }
+                unknown.EndOperation();
+                Check(stopRejected && unknown.Phase == SessionPhase.CleanupPending, "unknown/live core reported stopped");
+                Check(unknown.TryBeginStop(out opRev), "unknown core retry blocked");
+                unknown.CompleteCleanup(delegate { ProxySessionService.ConfirmCoreExited(delegate { return true; }); });
+                unknown.EndOperation();
+                Check(unknown.Phase == SessionPhase.Idle, "confirmed core exit did not clear recovery state");
+            }
+
             var meter = new TrafficMeter();
             DateTime t0 = new DateTime(2026, 11, 28, 12, 0, 0, DateTimeKind.Utc);
             var firstRate = meter.Record(new TrafficSnapshot { DownloadTotal = 1000, UploadTotal = 500 }, t0);

@@ -141,17 +141,21 @@ namespace CodexProxyManager
             foreach (string key in info.EnvironmentVariables.Keys) environmentKeys.Add(key);
             foreach (string key in environmentKeys)
                 if (key.StartsWith("CLASH_", StringComparison.OrdinalIgnoreCase)) info.EnvironmentVariables.Remove(key);
-            coreProcess = new Process();
-            coreProcess.StartInfo = info;
-            coreProcess.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+            var starting = new Process { StartInfo = info };
+            starting.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
             {
                 if (e.Data != null) PrivacyLog.AppendCore(coreOutLog, e.Data);
             };
-            coreProcess.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
+            starting.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
             {
                 if (e.Data != null) PrivacyLog.AppendCore(coreErrLog, e.Data);
             };
-            coreProcess.Start();
+            try
+            {
+                if (!starting.Start()) throw new InvalidOperationException("无法启动专用核心。");
+                coreProcess = starting;
+            }
+            catch { starting.Dispose(); throw; }
             coreProcess.BeginOutputReadLine();
             coreProcess.BeginErrorReadLine();
             Program.AppendLog(managerLog, "Started bundled Mihomo PID " + coreProcess.Id + ".");
@@ -217,8 +221,20 @@ namespace CodexProxyManager
                 }
             }
             catch { Program.AppendLog(managerLog, "Could not stop core."); }
-            if (CoreAlive) throw new IOException("专用核心尚未退出，已保留会话状态以便重试停止。");
-            if (coreProcess != null) coreProcess.Dispose(); coreProcess = null;
+            if (coreProcess != null)
+            {
+                ConfirmCoreExited(delegate { return coreProcess.HasExited; });
+                coreProcess.Dispose();
+                coreProcess = null;
+            }
+        }
+
+        internal static void ConfirmCoreExited(Func<bool> hasExited)
+        {
+            bool exited;
+            try { exited = hasExited(); }
+            catch (Exception ex) { throw new IOException("无法确认专用核心已退出；请重试停止。", ex); }
+            if (!exited) throw new IOException("专用核心尚未退出，已保留会话状态以便重试停止。");
         }
 
         private void RecoverStaleSession()
@@ -261,13 +277,15 @@ namespace CodexProxyManager
                             {
                                 DateTime created = ManagementDateTimeConverter.ToDateTime(Convert.ToString(item["CreationDate"]));
                                 using (Process process = Process.GetProcessById(pid))
-                                    if (process.StartTime.ToUniversalTime().Ticks / 10 == created.ToUniversalTime().Ticks / 10 &&
-                                        ProcessIdentity.Matches(process, corePath, process.StartTime.ToUniversalTime().Ticks))
+                                {
+                                    long started = process.StartTime.ToUniversalTime().Ticks;
+                                    if (started / 10 == created.ToUniversalTime().Ticks / 10 &&
+                                        ProcessIdentity.TryTerminate(process, corePath, started))
                                     {
-                                        process.Kill();
                                         process.WaitForExit(5000);
                                         Program.AppendLog(managerLog, "Stopped stale bundled core PID " + pid + ".");
                                     }
+                                }
                             }
                             catch { }
                         }

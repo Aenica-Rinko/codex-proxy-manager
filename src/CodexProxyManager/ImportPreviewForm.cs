@@ -82,6 +82,7 @@ namespace CodexProxyManager
             Disposed += delegate { rowSize.Dispose(); spacer.Dispose(); };
             groups.DrawColumnHeader += delegate(object sender, DrawListViewColumnHeaderEventArgs e)
             {
+                using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(groups, palette))) e.Graphics.FillRectangle(clear, e.Bounds);
                 using (var bg = new SolidBrush(palette.SurfaceElevated)) e.Graphics.FillRectangle(bg, e.Bounds);
                 using (var sep = new Pen(palette.Border, 1F)) e.Graphics.DrawLine(sep, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
                 TextRenderer.DrawText(e.Graphics, e.Header.Text, UiTheme.BodyFont(9F, FontStyle.Bold),
@@ -91,6 +92,7 @@ namespace CodexProxyManager
             groups.DrawItem += delegate { };
             groups.DrawSubItem += delegate(object sender, DrawListViewSubItemEventArgs e)
             {
+                using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(groups, palette))) e.Graphics.FillRectangle(clear, e.Bounds);
                 Color bg = e.Item.Selected ? palette.ListRowSelected : (e.ItemIndex % 2 == 1 ? palette.ListRowAlt : palette.Surface);
                 using (var fill = new SolidBrush(bg)) e.Graphics.FillRectangle(fill, e.Bounds);
                 using (var sep = new Pen(palette.BorderSubtle, 1F)) e.Graphics.DrawLine(sep, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);

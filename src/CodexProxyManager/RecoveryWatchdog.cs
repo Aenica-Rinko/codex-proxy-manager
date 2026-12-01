@@ -37,7 +37,7 @@ namespace CodexProxyManager
                 try
                 {
                     using (Process core = Process.GetProcessById(corePid))
-                        if (ProcessIdentity.Matches(core, owned.CoreExecutablePath, owned.CoreStartUtcTicks)) core.Kill();
+                        ProcessIdentity.TryTerminate(core, owned.CoreExecutablePath, owned.CoreStartUtcTicks);
                 }
                 catch { }
                 try { if (File.Exists(statePath) && OwnsSession(Program.ReadState(statePath), owned)) File.Delete(statePath); } catch { }

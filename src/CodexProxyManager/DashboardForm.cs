@@ -27,6 +27,7 @@ namespace CodexProxyManager
         internal event EventHandler ScreenshotPrivacyChanged;
         internal event EventHandler ExitRequested;
         internal event Action<string> NodeSwitchRequested;
+        internal event Action<string> NodeProbeRequested;
 
         private readonly Label statusValue;
         private readonly Label nodeValue;
@@ -36,12 +37,22 @@ namespace CodexProxyManager
         private readonly Label uploadTotalValue;
         private readonly Label connectionsValue;
         private readonly Label footerValue;
+        private readonly Timer feedbackTimer = new Timer();
+        private string feedbackMessage, busyMessage;
+        private ToolTipIcon feedbackKind;
+        private const string PrivateFeedback = "操作状态已更新；截图模式下隐藏详细信息。";
         private readonly ListView nodeList;
         private readonly TextBox nodeSearch;
         private readonly UiComboBox nodeSort;
         private readonly CheckBox favoritesOnly;
         private readonly UiButton favoriteButton;
         private readonly Label nodeCount;
+        private readonly ContextMenuStrip nodeMenu;
+        private readonly ToolStripMenuItem nodeMenuSwitch, nodeMenuFavorite, nodeMenuProbe;
+        private string nodeMenuTarget;
+        private readonly UiStatusDot entryDot = new UiStatusDot();
+        private readonly Font metricFont = new Font("Consolas", 14F, FontStyle.Bold);
+        private readonly Font totalsFont = new Font("Consolas", 10.5F, FontStyle.Bold);
         private List<NodeInfo> catalog = new List<NodeInfo>();
         private HashSet<string> favorites = new HashSet<string>(StringComparer.Ordinal);
         private NodePreferences nodePreferences;
@@ -70,6 +81,7 @@ namespace CodexProxyManager
         private bool active;
         private bool cleanupPending;
         private string currentStatusText = "已停止";
+        private EntryIndicator displayedEntryIndicator;
         private readonly TableLayoutPanel mainLayout;
         private readonly Control overviewSummary, nodesPanel, statsPanel;
         private readonly UiRailPanel railPanel;
@@ -94,7 +106,7 @@ namespace CodexProxyManager
             ThemePalette palette = theme.Palette;
             UiTheme.IsLight = theme.Light;
             Text = AppInfo.Title;
-            Icon = SystemIcons.Shield;
+            UiTheme.StyleWindow(this, delegate { return theme.Light; });
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(1020, 720);
             ClientSize = new Size(1120, 790);
@@ -105,6 +117,9 @@ namespace CodexProxyManager
             AutoScaleMode = AutoScaleMode.Font;
             DoubleBuffered = true;
             KeyPreview = true;
+            feedbackTimer.Interval = 4200;
+            feedbackTimer.Tick += delegate { ClearFeedback(); };
+            Disposed += delegate { feedbackTimer.Dispose(); metricFont.Dispose(); totalsFont.Dispose(); };
 
             var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
             shell.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 206));
@@ -142,7 +157,7 @@ namespace CodexProxyManager
                 Text = "Codex Proxy",
                 AutoSize = true,
                 Location = new Point(44, 7),
-                Font = new Font("Segoe UI", 12.5F, FontStyle.Bold),
+                Font = UiTheme.SharedFont("Segoe UI", 12.5F, FontStyle.Bold),
                 ForeColor = palette.TextPrimary
             };
             versionBadge = new Label
@@ -150,7 +165,7 @@ namespace CodexProxyManager
                 Text = AppInfo.DisplayVersion,
                 AutoSize = true,
                 Location = new Point(45, 31),
-                Font = new Font("Segoe UI", 8.5F, FontStyle.Regular),
+                Font = UiTheme.SharedFont("Segoe UI", 8.5F, FontStyle.Regular),
                 ForeColor = palette.TextMuted
             };
             primaryLabels.Add(brandTitle);
@@ -227,7 +242,7 @@ namespace CodexProxyManager
             {
                 Text = "连接概览",
                 AutoSize = true,
-                Font = UiTheme.HeadingFont(21F),
+                Font = UiTheme.HeadingFont(22F),
                 Location = new Point(0, 2),
                 ForeColor = palette.TextPrimary
             };
@@ -235,12 +250,15 @@ namespace CodexProxyManager
             applicationValue = new Label
             {
                 Text = "当前应用：Codex",
-                AutoSize = true,
+                AutoEllipsis = true,
                 Location = new Point(2, 47),
-                Font = UiTheme.BodyFont(9.5F, FontStyle.Regular),
-                ForeColor = palette.TextSecondary
+                Size = new Size(300, 24),
+                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Font = UiTheme.BodyFont(10.5F, FontStyle.Regular),
+                ForeColor = palette.TextPrimary
             };
-            secondaryLabels.Add(applicationValue);
+            primaryLabels.Add(applicationValue);
+            title.Resize += delegate { applicationValue.Width = Math.Max(0, title.ClientSize.Width - 4); };
             title.Controls.Add(pageTitle);
             title.Controls.Add(applicationValue);
             header.Controls.Add(title, 0, 0);
@@ -304,15 +322,15 @@ namespace CodexProxyManager
                 RowCount = 2,
                 Margin = new Padding(0)
             };
-            overviewGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 168));
+            overviewGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 148));
             overviewGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             overviewSummary = overviewGrid;
 
-            var profileCard = MakeCard(new Padding(20, 16, 20, 16), new Padding(0, 0, 0, 12));
+            var profileCard = MakeCard(new Padding(18, 12, 18, 12), new Padding(0, 0, 0, 10));
             var profileCardLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) };
-            profileCardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
-            profileCardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             profileCardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            profileCardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            profileCardLayout.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
             profileSummary = new Label
             {
                 Dock = DockStyle.Fill,
@@ -325,12 +343,12 @@ namespace CodexProxyManager
             {
                 Dock = DockStyle.Fill,
                 AutoEllipsis = true,
-                Text = "当前应用绑定或跟随此代理档案。节点筛选、测速、收藏与策略组引用统一在“节点与策略”页管理。",
+                Text = "当前应用使用此档案。节点筛选、测速、收藏和策略组在“节点与策略”中管理。",
                 Font = UiTheme.BodyFont(9.2F, FontStyle.Regular),
                 ForeColor = palette.TextSecondary
             };
             secondaryLabels.Add(profileDesc);
-            var quickActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 4, 0, 0) };
+            var quickActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 3, 0, 0), Margin = new Padding(0) };
             var browseNodes = MakeButton("查看节点与策略 →", UiButtonRole.Primary);
             browseNodes.Width = 176; browseNodes.Height = 36; browseNodes.Margin = new Padding(0, 0, 10, 0);
             browseNodes.Click += delegate { ShowNodesPage(true); };
@@ -395,14 +413,14 @@ namespace CodexProxyManager
             };
             primaryLabels.Add(shortcutsTitle);
             var shortcutGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 4, Margin = new Padding(0, 2, 0, 0) };
-            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
             shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 46));
-            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58));
+            shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
             shortcutGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 54));
             for (int i = 0; i < 3; i++) shortcutGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
             shortcutGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            AddShortcutRow(shortcutGrid, 0, "Ctrl+1", "连接概览", "Ctrl+T", "切换深/浅主题");
-            AddShortcutRow(shortcutGrid, 1, "Ctrl+2", "节点与策略", "Ctrl+H", "本次会话记录");
+            AddShortcutRow(shortcutGrid, 0, "Ctrl+1", "连接概览", "Ctrl+T", "切换主题");
+            AddShortcutRow(shortcutGrid, 1, "Ctrl+2", "节点与策略", "Ctrl+H", "会话记录");
             AddShortcutRow(shortcutGrid, 2, "Ctrl+F", "搜索节点", "F1", "帮助与版本");
             shortcutsLayout.Controls.Add(shortcutsTitle, 0, 0);
             shortcutsLayout.Controls.Add(shortcutGrid, 0, 1);
@@ -477,7 +495,7 @@ namespace CodexProxyManager
                 AccessibleName = "节点排序",
                 Margin = new Padding(0, 3, 10, 3)
             };
-            nodeSort.Items.AddRange(new object[] { "原始顺序", "名称 A–Z", "延迟从低到高" });
+            nodeSort.Items.AddRange(new object[] { "原始顺序", "名称 A–Z", "延迟从低到高", "名称 Z–A", "延迟从高到低" });
             nodeSort.SelectedIndex = 0;
 
             favoritesOnly = new CheckBox
@@ -529,7 +547,7 @@ namespace CodexProxyManager
                 BorderStyle = BorderStyle.None,
                 BackColor = palette.Surface,
                 ForeColor = palette.TextPrimary,
-                HeaderStyle = ColumnHeaderStyle.Nonclickable,
+                HeaderStyle = ColumnHeaderStyle.Clickable,
                 MultiSelect = false,
                 ShowItemToolTips = true,
                 AccessibleName = "节点列表",
@@ -548,6 +566,40 @@ namespace CodexProxyManager
             nodeList.DrawColumnHeader += DrawNodeHeader;
             nodeList.DrawItem += delegate { };
             nodeList.DrawSubItem += DrawNodeSubItem;
+            nodeList.ColumnClick += delegate(object sender, ColumnClickEventArgs e) { CycleNodeSort(e.Column); };
+            nodeList.MouseDoubleClick += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) RequestNodeSwitch(nodeList.GetItemAt(e.X, e.Y));
+            };
+            nodeList.MouseDown += delegate(object sender, MouseEventArgs e)
+            {
+                if (e.Button != MouseButtons.Right) return;
+                ListViewItem hit = nodeList.GetItemAt(e.X, e.Y);
+                foreach (ListViewItem item in nodeList.SelectedItems.Cast<ListViewItem>().ToArray()) item.Selected = item == hit;
+                if (hit != null) { hit.Selected = true; hit.Focused = true; }
+            };
+            nodeMenu = new ContextMenuStrip { ShowImageMargin = false, Renderer = new UiMenuRenderer(palette) };
+            nodeMenuSwitch = new ToolStripMenuItem("切换到此节点");
+            nodeMenuFavorite = new ToolStripMenuItem("收藏");
+            nodeMenuProbe = new ToolStripMenuItem("测试节点延迟");
+            nodeMenu.Items.AddRange(new ToolStripItem[] { nodeMenuSwitch, nodeMenuFavorite, nodeMenuProbe });
+            nodeMenu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+            {
+                nodeMenuTarget = NodeIdentity(SelectedNode());
+                e.Cancel = nodeMenuTarget == null;
+                nodeMenuSwitch.Enabled = nodeMenuProbe.Enabled = !busy && active && !cleanupPending && !e.Cancel;
+                nodeMenuFavorite.Enabled = !busy && !cleanupPending && !e.Cancel;
+                nodeMenuFavorite.Text = nodeMenuTarget != null && favorites.Contains(nodeMenuTarget) ? "取消收藏" : "收藏";
+            };
+            nodeMenuSwitch.Click += delegate { RequestNodeSwitch(MenuTarget()); };
+            nodeMenuFavorite.Click += delegate { ToggleFavorite(MenuTarget()); };
+            nodeMenuProbe.Click += delegate
+            {
+                string name = NodeIdentity(MenuTarget());
+                if (name != null && active && !busy && !cleanupPending && NodeProbeRequested != null) NodeProbeRequested(name);
+            };
+            nodeList.ContextMenuStrip = nodeMenu;
+            Disposed += delegate { nodeMenu.Dispose(); };
             nodeList.Resize += delegate
             {
                 if (nodeList.ClientSize.Width > 0)
@@ -570,18 +622,14 @@ namespace CodexProxyManager
 
             nodeList.SelectedIndexChanged += delegate { UpdateButtons(); };
             nodeSearch.TextChanged += delegate { RenderNodes(); };
-            nodeSort.SelectedIndexChanged += delegate { RenderNodes(); };
+            nodeSort.SelectedIndexChanged += delegate { UpdateNodeSortHeaders(); RenderNodes(); };
             favoritesOnly.CheckedChanged += delegate { RenderNodes(); };
             clear.Click += delegate { nodeSearch.Clear(); favoritesOnly.Checked = false; nodeSort.SelectedIndex = 0; RenderNodes(); };
             favoriteButton.Click += delegate { ToggleFavorite(); };
             testButton.Click += delegate { if (TestRequested != null) TestRequested(this, EventArgs.Empty); };
             fastestButton.Click += delegate { if (FastestRequested != null) FastestRequested(this, EventArgs.Empty); };
             refreshButton.Click += delegate { if (RefreshProvidersRequested != null) RefreshProvidersRequested(this, EventArgs.Empty); };
-            switchButton.Click += delegate
-            {
-                if (nodeList.SelectedItems.Count == 1 && NodeSwitchRequested != null)
-                    NodeSwitchRequested(Convert.ToString(nodeList.SelectedItems[0].Tag));
-            };
+            switchButton.Click += delegate { RequestNodeSwitch(SelectedNode()); };
 
             // Cumulative traffic bar
             totalsCard = MakeCard(new Padding(16, 4, 16, 4), new Padding(0, 10, 0, 4));
@@ -603,6 +651,7 @@ namespace CodexProxyManager
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft,
                 AutoEllipsis = true,
+                Padding = new Padding(8, 0, 6, 0),
                 ForeColor = palette.TextMuted,
                 Font = UiTheme.BodyFont(9F, FontStyle.Regular)
             };
@@ -675,16 +724,18 @@ namespace CodexProxyManager
         private void DrawNodeHeader(object sender, DrawListViewColumnHeaderEventArgs e)
         {
             ThemePalette palette = theme.Palette;
+            using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(nodeList, palette))) e.Graphics.FillRectangle(clear, e.Bounds);
             using (var brush = new SolidBrush(palette.SurfaceElevated)) e.Graphics.FillRectangle(brush, e.Bounds);
             using (var pen = new Pen(palette.Border, 1F)) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
             var bounds = new Rectangle(e.Bounds.X + 12, e.Bounds.Y, Math.Max(0, e.Bounds.Width - 16), e.Bounds.Height);
-            TextRenderer.DrawText(e.Graphics, e.Header.Text, UiTheme.BodyFont(9F, FontStyle.Bold), bounds, palette.TextMuted,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, Font, bounds, palette.TextSecondary,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
         private void DrawNodeSubItem(object sender, DrawListViewSubItemEventArgs e)
         {
             ThemePalette palette = theme.Palette;
+            using (var clear = new SolidBrush(UiTheme.ResolveHostBackColor(nodeList, palette))) e.Graphics.FillRectangle(clear, e.Bounds);
             bool selected = e.Item.Selected;
             Color bg = selected ? palette.ListRowSelected : (e.ItemIndex % 2 == 1 ? palette.ListRowAlt : palette.Surface);
             using (var brush = new SolidBrush(bg)) e.Graphics.FillRectangle(brush, e.Bounds);
@@ -711,7 +762,7 @@ namespace CodexProxyManager
                         e.Graphics.FillEllipse(dot, pill.X + 8, pill.Y + 8, 6, 6);
                 }
                 Rectangle textRect = new Rectangle(pill.X + (isLive ? 17 : 6), pill.Y, pill.Width - (isLive ? 20 : 12), pill.Height);
-                TextRenderer.DrawText(e.Graphics, text, UiTheme.BodyFont(8.5F, FontStyle.Bold), textRect, pillFg,
+                TextRenderer.DrawText(e.Graphics, text, Font, textRect, pillFg,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
                 return;
             }
@@ -731,7 +782,7 @@ namespace CodexProxyManager
             else if (e.ColumnIndex == 4) fg = palette.Warning;
 
             TextRenderer.DrawText(e.Graphics, text, Font, bounds, fg,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
         internal void ShowNodesPage(bool show)
@@ -773,6 +824,7 @@ namespace CodexProxyManager
                 theme.Light = light;
                 UiTheme.IsLight = light;
                 themeButton.Text = light ? "切换深色主题" : "切换浅色主题";
+                UiTheme.SetTitleBarTheme(this, light);
                 ApplyCurrentTheme();
                 RenderNodes();
                 Invalidate(true);
@@ -799,18 +851,21 @@ namespace CodexProxyManager
             foreach (Label label in mutedLabels) label.ForeColor = palette.TextMuted;
             nodeList.BackColor = palette.Surface;
             nodeList.ForeColor = palette.TextPrimary;
+            nodeMenu.Renderer = new UiMenuRenderer(palette);
             searchShell.BackColor = palette.Surface;
             searchShell.Invalidate();
             screenshotBox.ForeColor = palette.TextSecondary;
             ApplyStatusAccent();
             ApplyReadinessAccent();
+            UpdateFooter();
         }
 
         private void ApplyStatusAccent()
         {
             ThemePalette palette = theme.Palette;
-            statusValue.ForeColor = cleanupPending ? palette.Warning : !active ? palette.TextMuted :
-                currentStatusText == "入口可用" ? palette.Success : palette.Warning;
+            statusValue.ForeColor = BrandIcons.ColorFor(cleanupPending ? EntryIndicator.Attention : !active ? EntryIndicator.Stopped :
+                currentStatusText == "入口可用" ? EntryIndicator.Available : EntryIndicator.Attention, palette);
+            entryDot.Set(palette, displayedEntryIndicator);
         }
 
         private void ApplyReadinessAccent()
@@ -837,8 +892,32 @@ namespace CodexProxyManager
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (HandleNodeKey(keyData, nodeSearch != null && nodeSearch.Focused, nodeList != null && nodeList.Focused)) return true;
             if (HandleShortcut(keyData)) return true;
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        internal bool HandleNodeKey(Keys keys, bool searchFocused, bool listFocused)
+        {
+            if (keys == Keys.Escape && searchFocused && nodeSearch.TextLength > 0)
+            { nodeSearch.Clear(); return true; }
+            if (keys == Keys.Enter && listFocused)
+            { RequestNodeSwitch(SelectedNode()); return true; }
+            return false;
+        }
+
+        private void CycleNodeSort(int column)
+        {
+            if (column == 0) nodeSort.SelectedIndex = nodeSort.SelectedIndex == 1 ? 3 : 1;
+            if (column == 2) nodeSort.SelectedIndex = nodeSort.SelectedIndex == 2 ? 4 : 2;
+        }
+
+        private void UpdateNodeSortHeaders()
+        {
+            int sort = nodeSort.SelectedIndex;
+            nodeList.Columns[0].Text = "节点" + (sort == 1 ? " ↑" : sort == 3 ? " ↓" : "");
+            nodeList.Columns[2].Text = "延迟" + (sort == 2 ? " ↑" : sort == 4 ? " ↓" : "");
+            nodeList.Invalidate();
         }
 
         internal bool HandleShortcut(Keys keys)
@@ -879,7 +958,7 @@ namespace CodexProxyManager
                 Text = caption,
                 AutoSize = true,
                 ForeColor = palette.TextMuted,
-                Font = UiTheme.BodyFont(8.8F, FontStyle.Regular),
+                Font = UiTheme.BodyFont(9F, FontStyle.Regular),
                 Location = new Point(14, 14)
             };
             mutedLabels.Add(captionLabel);
@@ -888,15 +967,20 @@ namespace CodexProxyManager
                 Text = value,
                 AutoEllipsis = true,
                 ForeColor = palette.TextPrimary,
-                Font = new Font("Segoe UI Semibold", 15F, FontStyle.Bold),
-                Location = new Point(14, 44),
+                Font = isStatus ? UiTheme.HeadingFont(13F) : column >= 2 ? metricFont : UiTheme.SharedFont("Segoe UI Semibold", 15F, FontStyle.Bold),
+                Location = new Point(isStatus ? 30 : 14, 43),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 Size = new Size(100, 36)
             };
             if (!isStatus) primaryLabels.Add(valueLabel);
             card.Controls.Add(captionLabel);
             card.Controls.Add(valueLabel);
-            card.Resize += delegate { valueLabel.Width = Math.Max(60, card.ClientSize.Width - 24); };
+            if (isStatus)
+            {
+                entryDot.Location = new Point(14, 51);
+                card.Controls.Add(entryDot);
+            }
+            card.Resize += delegate { valueLabel.Width = Math.Max(0, card.ClientSize.Width - valueLabel.Left - 8); };
             table.Controls.Add(card, column, 0);
             return valueLabel;
         }
@@ -918,7 +1002,7 @@ namespace CodexProxyManager
             {
                 Text = value,
                 ForeColor = palette.TextPrimary,
-                Font = new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold),
+                Font = totalsFont,
                 Location = new Point(74, 5),
                 AutoSize = true
             };
@@ -949,9 +1033,17 @@ namespace CodexProxyManager
         internal void UpdateStatus(bool isActive, string status, string node, double downBytes, double upBytes,
             long downTotal, long upTotal, int connections, bool isCleanupPending = false)
         {
+            UpdateStatusWithIndicator(isActive, status, node, downBytes, upBytes, downTotal, upTotal, connections, isCleanupPending, null);
+        }
+
+        internal void UpdateStatusWithIndicator(bool isActive, string status, string node, double downBytes, double upBytes,
+            long downTotal, long upTotal, int connections, bool isCleanupPending, EntryIndicator? entryIndicator)
+        {
             bool activeChanged = active != isActive;
             active = isActive;
             cleanupPending = isCleanupPending;
+            displayedEntryIndicator = cleanupPending ? EntryIndicator.Attention : entryIndicator ??
+                (!active ? EntryIndicator.Stopped : status == "入口可用" ? EntryIndicator.Available : EntryIndicator.Attention);
             currentStatusText = status;
             statusValue.Text = status;
             ApplyStatusAccent();
@@ -1014,10 +1106,31 @@ namespace CodexProxyManager
             catch { RenderNodes(); nodeCount.Text = "收藏文件无法读取；原文件保留，节点功能仍可使用。"; }
         }
 
-        private void ToggleFavorite()
+        private ListViewItem SelectedNode()
+        { return nodeList.SelectedItems.Count == 1 ? nodeList.SelectedItems[0] : null; }
+
+        private static string NodeIdentity(ListViewItem item)
+        { return item == null ? null : item.Tag as string; }
+
+        private ListViewItem MenuTarget()
         {
-            if (nodeList.SelectedItems.Count != 1) return;
-            string name = Convert.ToString(nodeList.SelectedItems[0].Tag);
+            ListViewItem item = SelectedNode();
+            return nodeMenuTarget != null && String.Equals(NodeIdentity(item), nodeMenuTarget, StringComparison.Ordinal) ? item : null;
+        }
+
+        private void RequestNodeSwitch(ListViewItem item)
+        {
+            string name = NodeIdentity(item);
+            if (active && !busy && !cleanupPending && !String.IsNullOrWhiteSpace(name) && NodeSwitchRequested != null)
+                NodeSwitchRequested(name);
+        }
+
+        private void ToggleFavorite() { ToggleFavorite(SelectedNode()); }
+
+        private void ToggleFavorite(ListViewItem item)
+        {
+            string name = NodeIdentity(item);
+            if (name == null || busy || cleanupPending) return;
             try
             {
                 if (nodePreferences != null) favorites = nodePreferences.Toggle(name);
@@ -1029,8 +1142,9 @@ namespace CodexProxyManager
 
         private void RenderNodes()
         {
-            string selected = null;
-            if (nodeList.SelectedItems.Count == 1) selected = Convert.ToString(nodeList.SelectedItems[0].Tag);
+            string selected = NodeIdentity(SelectedNode());
+            string top = nodeList.IsHandleCreated ? NodeIdentity(nodeList.TopItem) : null;
+            ListViewItem topItem = null;
             var visible = NodeCatalog.Select(catalog, nodeSearch.Text, favoritesOnly.Checked, favorites, nodeSort.SelectedIndex);
             nodeList.BeginUpdate();
             nodeList.Items.Clear();
@@ -1046,8 +1160,10 @@ namespace CodexProxyManager
                 item.Tag = node.Name;
                 nodeList.Items.Add(item);
                 if (String.Equals(selected, node.Name, StringComparison.Ordinal)) item.Selected = true;
+                if (String.Equals(top, node.Name, StringComparison.Ordinal)) topItem = item;
             }
             nodeList.EndUpdate();
+            if (topItem != null) nodeList.TopItem = topItem;
             nodeCount.Text = "显示 " + visible.Count + " / " + catalog.Count + " 个入口成员（" + catalog.Count(n => !StrategyGraph.IsGroup(n.Type)) + " 节点、" + catalog.Count(n => StrategyGraph.IsGroup(n.Type)) + " 策略组）" +
                 (visible.Count == 0 && catalog.Count > 0 ? " · 没有匹配项，可清除筛选" : "") +
                 (!String.IsNullOrEmpty(catalogCurrent) && !visible.Any(n => n.Name == catalogCurrent) ? "\r\n当前节点不在列表中；筛选不会改变连接。" : "");
@@ -1057,8 +1173,33 @@ namespace CodexProxyManager
         internal void SetBusy(bool value, string message)
         {
             busy = value;
-            if (!String.IsNullOrWhiteSpace(message)) footerValue.Text = screenshotPrivacy ? "正在处理，请稍候…" : message;
+            busyMessage = value ? (screenshotPrivacy ? "正在处理，请稍候…" : message) : null;
+            if (value) ClearFeedback();
+            else UpdateFooter();
             UpdateButtons();
+        }
+
+        internal bool TryShowFeedback(string message, ToolTipIcon kind)
+        {
+            if (!Visible || WindowState == FormWindowState.Minimized || Form.ActiveForm != this || kind == ToolTipIcon.Error) return false;
+            ShowInlineFeedback(message, kind);
+            return true;
+        }
+
+        internal void ShowInlineFeedback(string message, ToolTipIcon kind)
+        {
+            feedbackMessage = screenshotPrivacy ? PrivateFeedback : message;
+            feedbackKind = kind;
+            feedbackTimer.Stop();
+            feedbackTimer.Start();
+            UpdateFooter();
+        }
+
+        private void ClearFeedback()
+        {
+            feedbackTimer.Stop();
+            feedbackMessage = null;
+            UpdateFooter();
         }
 
         internal void ShowDashboard()
@@ -1072,7 +1213,7 @@ namespace CodexProxyManager
         private void UpdateButtons()
         {
             if (startButton == null) return;
-            favoriteButton.Enabled = !busy && nodeList.SelectedItems.Count == 1;
+            favoriteButton.Enabled = !busy && !cleanupPending && nodeList.SelectedItems.Count == 1;
             favoriteButton.Text = nodeList.SelectedItems.Count == 1 && favorites.Contains(Convert.ToString(nodeList.SelectedItems[0].Tag))
                 ? "取消收藏" : "收藏选中";
             startButton.Text = busy ? "正在处理…" : cleanupPending ? "清理未完成" : active ? "代理运行中" : readiness.ActionText;
@@ -1090,7 +1231,13 @@ namespace CodexProxyManager
                 catalog.Count == 0 ? "代理已停止 · 启动后可获取节点与策略" : "代理已停止 · 上次列表仅供参考，启动后刷新";
             testButton.Enabled = !busy && active;
             fastestButton.Enabled = !busy && active;
-            switchButton.Enabled = !busy && active && nodeList.SelectedItems.Count == 1;
+            switchButton.Enabled = !busy && active && !cleanupPending && nodeList.SelectedItems.Count == 1;
+            if (nodeCount != null)
+            {
+                const string shortcut = " · 双击或按 Enter 切换节点";
+                string count = nodeCount.Text.Replace(shortcut, "");
+                nodeCount.Text = switchButton.Enabled ? count + shortcut : count;
+            }
             refreshButton.Enabled = !busy && active;
             profilesButton.Enabled = !busy && !active && !cleanupPending && !screenshotPrivacy;
             applicationsButton.Enabled = !busy && !active && !cleanupPending && !screenshotPrivacy;
@@ -1106,7 +1253,12 @@ namespace CodexProxyManager
             screenshotPrivacy = enabled;
             screenshotBox.Checked = enabled;
             nodeList.ShowItemToolTips = !enabled;
-            if (enabled) nodeSearch.Clear();
+            if (enabled)
+            {
+                if (feedbackMessage != null) feedbackMessage = PrivateFeedback;
+                if (busyMessage != null) busyMessage = "正在处理，请稍候…";
+                nodeSearch.Clear();
+            }
             nodeSearch.Enabled = !enabled;
             SetApplicationName(applicationName);
             RenderNodes();
@@ -1126,7 +1278,14 @@ namespace CodexProxyManager
         private void UpdateFooter()
         {
             if (profileSummary != null) profileSummary.Text = "当前代理档案\r\n" + (screenshotPrivacy ? "档案已隐藏" : activeProfileName);
+            if (footerValue == null) return;
+            ThemePalette palette = theme.Palette;
+            bool feedback = !cleanupPending && !String.IsNullOrWhiteSpace(feedbackMessage);
+            bool caution = cleanupPending || (feedback && feedbackKind == ToolTipIcon.Warning);
+            footerValue.ForeColor = caution ? palette.Warning : feedback ? palette.Accent : palette.TextMuted;
+            footerValue.BackColor = caution ? palette.WarningSoft : feedback ? palette.AccentSoft : palette.Canvas;
             footerValue.Text = cleanupPending ? "代理清理未完成 · 可重试停止" :
+                feedback ? feedbackMessage : busy && !String.IsNullOrWhiteSpace(busyMessage) ? busyMessage :
                 screenshotPrivacy ? (active ? "代理运行中 · 界面信息已隐藏" : "专用代理已停止 · 界面信息已隐藏") :
                 "档案：" + activeProfileName + (active ? " · 本地代理 " + localProxyEndpoint : " · 专用代理已停止");
         }

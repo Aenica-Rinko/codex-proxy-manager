@@ -5,11 +5,14 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $version = Get-ManagerVersion
 if (-not $OutputDirectory) { $OutputDirectory = Join-Path $root 'artifacts/releases' }
-New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-$destination = (Resolve-Path -LiteralPath $OutputDirectory).Path
+$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
+Assert-ManagerOutputPath $destination
+New-Item -ItemType Directory -Path $destination -Force | Out-Null
 $packageName = Get-ManagerPackageName
 $archivePath = Join-Path $destination ($packageName + '.zip')
 $hashPath = $archivePath + '.sha256'
+Assert-ManagerOutputPath $archivePath -File
+Assert-ManagerOutputPath $hashPath -File
 if ((Test-Path -LiteralPath $archivePath) -or (Test-Path -LiteralPath $hashPath)) { throw 'Package already exists; choose a new output directory or move the previous package first.' }
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('CodexProxyPackage-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $scratch $packageName
@@ -52,7 +55,9 @@ try {
     $hash = (Get-FileHash -LiteralPath $temporaryZip -Algorithm SHA256).Hash.ToLowerInvariant()
     # Copy only after staging/build/hash succeed. Do not overwrite existing release files.
     [IO.File]::Copy($temporaryZip, $archivePath, $false)
-    [IO.File]::WriteAllText($hashPath, ($hash + '  ' + [IO.Path]::GetFileName($archivePath) + [Environment]::NewLine))
+    $checksum = [Text.Encoding]::ASCII.GetBytes($hash + '  ' + [IO.Path]::GetFileName($archivePath) + [Environment]::NewLine)
+    $checksumStream = [IO.File]::Open($hashPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $checksumStream.Write($checksum, 0, $checksum.Length) } finally { $checksumStream.Dispose() }
     Get-Item -LiteralPath $archivePath,$hashPath | Select-Object FullName,Length
 }
 finally {

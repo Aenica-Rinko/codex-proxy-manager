@@ -68,11 +68,8 @@ namespace CodexProxyManager
             {
                 using (Process process = Process.GetProcessById(reviewed.Id))
                 {
-                    // HasExited retains the process handle; match start time and full path
-                    // again immediately before Kill to avoid acting on a recycled PID.
                     if (process.HasExited) return TerminationResult.Gone;
-                    if (!ProcessIdentity.Matches(process, path, reviewed.Started)) return TerminationResult.IdentityChanged;
-                    process.Kill();
+                    if (!ProcessIdentity.TryTerminate(process, path, reviewed.Started)) return TerminationResult.IdentityChanged;
                     return process.WaitForExit(2000) ? TerminationResult.Ended : TerminationResult.Failed;
                 }
             }

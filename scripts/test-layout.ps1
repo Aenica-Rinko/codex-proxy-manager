@@ -1,5 +1,6 @@
 # Copyright (c) 2026 Rinko
 # SPDX-License-Identifier: GPL-3.0-only
+param([switch]$KeepArtifacts)
 $ErrorActionPreference = 'Stop'
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('CodexProxyLayoutTest-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratch | Out-Null
@@ -58,6 +59,7 @@ finally {
     if ($probe) { if (-not $probe.HasExited) { $probe.Kill(); $probe.WaitForExit() }; $probe.Dispose() }
     $resolved = [IO.Path]::GetFullPath($scratch)
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
-    if ($resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
+    if ($KeepArtifacts) { Write-Output ('Retained layout test: ' + $resolved) }
+    elseif ($resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
         [IO.Path]::GetFileName($resolved).StartsWith('CodexProxyLayoutTest-')) { Remove-Item -LiteralPath $resolved -Recurse -Force }
 }

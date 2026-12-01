@@ -79,6 +79,26 @@ try {
     $blocked = $false
     try { & (Join-Path $sourceRoot 'scripts/build.ps1') -OutputDirectory $rebuilt -OutputName 'unsafe.exe:stream.exe' | Out-Null } catch { $blocked=$true }
     if (-not $blocked) { throw 'Alternate stream output name accepted' }
+    $linkTarget = Join-Path $scratch 'untouched'
+    $linkContainer = Join-Path $scratch 'linked-build'
+    New-Item -ItemType Directory -Path $linkTarget,$linkContainer | Out-Null
+    $canary = Join-Path $linkTarget 'README.md'
+    [IO.File]::WriteAllText($canary,'unchanged-fixture')
+    $junction = Join-Path $linkContainer 'docs'
+    New-Item -ItemType Junction -Path $junction -Target $linkTarget | Out-Null
+    try {
+        $blocked = $false
+        try { & (Join-Path $sourceRoot 'scripts/build.ps1') -OutputDirectory $linkContainer | Out-Null }
+        catch { $blocked = $_.Exception.Message -like '*linked*' }
+        if (-not $blocked -or (Test-Path -LiteralPath (Join-Path $linkContainer 'CodexProxyManager.exe'))) {
+            throw 'Build touched output before rejecting linked support destination'
+        }
+        $blocked = $false
+        try { & (Join-Path $fixture 'scripts/package.ps1') -OutputDirectory $junction -KeepArtifacts:$KeepArtifacts | Out-Null }
+        catch { $blocked = $_.Exception.Message -like '*linked*' }
+        if (-not $blocked -or [IO.File]::ReadAllText($canary) -ne 'unchanged-fixture' -or
+            @(Get-ChildItem -LiteralPath $linkTarget -File).Count -ne 1) { throw 'Package wrote through linked destination' }
+    } finally { [IO.Directory]::Delete($junction) }
     $before = (Get-FileHash -LiteralPath $archivePath).Hash
     $rejected = $false
     try { & (Join-Path $fixture 'scripts\package.ps1') -KeepArtifacts:$KeepArtifacts | Out-Null } catch { $rejected = $true }
@@ -92,7 +112,7 @@ try {
     catch { $message = $_.Exception.Message }
     if (-not $message.Contains('Release safety check failed') -or $message.Contains($syntheticKey)) { throw 'Credential did not block packaging safely' }
     if (@(Get-ChildItem -LiteralPath $blockedOutput -File).Count -ne 0) { throw 'Rejected package left a release artifact' }
-    Write-Output 'PASS packaging: GPL license, Rinko attribution, Chinese-path source rebuild, exact allowlist, private/runtime canary exclusion, metadata, file/ZIP hashes, overwrite refusal and redacted credential gate'
+    Write-Output 'PASS packaging: GPL and attribution, Chinese-path source rebuild, exact allowlist, private/runtime canaries, ZIP hashes, linked destination rejection, overwrite refusal and redacted credential gate'
 }
 finally {
     $resolved = [IO.Path]::GetFullPath($scratch)

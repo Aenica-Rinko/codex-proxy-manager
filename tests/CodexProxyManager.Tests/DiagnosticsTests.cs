@@ -11,6 +11,36 @@ namespace CodexProxyManager
 {
     internal static class DiagnosticsTests
     {
+        internal static void RunFirstRun(string scratch)
+        {
+            string root = Path.Combine(scratch, "unconfigured-diagnostics");
+            string user = Path.Combine(root, "fixture-user");
+            Directory.CreateDirectory(user);
+            string settings = Path.Combine(user, "settings.json");
+            File.WriteAllText(settings, "private-fixture-invalid-settings");
+            DiagnosticInput input = Diagnostics.ReadSavedInput(root, user);
+            Assert(input.SetupRequired && input.ConfigPath == null && input.StatePath == null && input.MixedPort == 0,
+                "Missing-core diagnostics consulted a different installation");
+            DiagnosticReport report = Diagnostics.Collect(input, true, CancellationToken.None);
+            Assert(report.Rows.Exists(r => r.Code == "SESSION" && r.Status == "注意") &&
+                report.Rows.Exists(r => r.Code == "NODE_PROBE" && r.Status == "跳过") &&
+                !report.Rows.Exists(r => r.Code == "LOCAL_PORT") && !report.ToText().Contains(root) &&
+                !report.ToText().Contains("private-fixture-invalid-settings"), "First-run report lost scope or privacy");
+            Assert(File.ReadAllText(settings) == "private-fixture-invalid-settings" &&
+                Directory.GetFiles(user).Length == 1, "Read-only diagnostics changed private fixture state");
+            string exported = Path.Combine(root, "中文 诊断.txt");
+            File.WriteAllText(exported, "old-fixture");
+            Diagnostics.WriteExport(exported, report);
+            byte[] bytes = File.ReadAllBytes(exported);
+            Assert(bytes.Length > 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 &&
+                File.ReadAllText(exported) == report.ToText(), "Export bytes did not match the displayed redacted report");
+            bool blocked = false;
+            try { Diagnostics.WriteExport(exported + ":fixture", report); } catch (InvalidDataException) { blocked = true; }
+            Assert(blocked && File.ReadAllText(exported) == report.ToText() && Directory.GetFiles(root).Length == 1,
+                "Rejected export changed existing content or left an output file");
+            Console.WriteLine("PASS first-run diagnostics: no settings read without core, no endpoint probes or private data in export");
+        }
+
         private static void Assert(bool condition, string message)
         {
             if (!condition) throw new Exception(message);
@@ -37,6 +67,7 @@ namespace CodexProxyManager
             Assert(stopped.Rows.Exists(r => r.Code == "CORE_API" && r.Status == "跳过"), "Stopped session must skip API access");
             Assert(stopped.Rows.Exists(r => r.Code == "LOCAL_PORT" && r.Status == "注意"), "Occupied port in stopped session must be identified");
             input.CleanupPending = true;
+            input.SessionActive = true; // Pending beats a stale 'active' snapshot.
             var pending = Diagnostics.Collect(input, false, CancellationToken.None);
             Assert(pending.Rows.Exists(r => r.Code == "SESSION" && r.Status == "注意" && r.Message.Contains("清理未完成")),
                 "Pending cleanup was reported as stopped");

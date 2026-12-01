@@ -10,7 +10,7 @@ try {
     Copy-Item -LiteralPath $yamlDependency -Destination (Join-Path $testDir 'YamlDotNet.dll')
     $sources = (@($ManagerSourceFiles) + @($ManagerTestFiles)) |
         ForEach-Object { Join-Path $root $_ }
-    & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /target:exe /platform:x64 /main:CodexProxyManager.RegressionTests /out:$output `
+    & 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe' /nologo /target:exe /platform:x64 /langversion:5 /warn:4 /warnaserror+ /main:CodexProxyManager.RegressionTests /out:$output `
         /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll /reference:System.Management.dll `
         /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:$yamlDependency $sources
     if ($LASTEXITCODE -ne 0) { throw 'Regression test build failed' }

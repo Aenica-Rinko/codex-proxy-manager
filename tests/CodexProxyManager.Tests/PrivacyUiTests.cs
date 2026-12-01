@@ -26,6 +26,9 @@ namespace CodexProxyManager
         }
         internal static void Run(string scratch)
         {
+            Check(!PrivacyLog.SafePath(Path.Combine(scratch, "manager.log") + ":test") &&
+                !PrivacyLog.SafePath(@"C:manager.log") && !PrivacyLog.SafePath(@"\\?\C:\manager.log"),
+                "unsafe device, drive-relative or alternate-stream path accepted");
             string logs = Path.Combine(scratch, "privacy-logs");
             Directory.CreateDirectory(logs);
             string log = Path.Combine(logs, "manager.log");
